@@ -1,0 +1,116 @@
+#__ArcPeek__CHROME_EXTENSION__ {
+   all: initial;
+   background-color: rgba(255, 255, 255, 0.02);
+   box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+   backdrop-filter: blur(20px);
+   /* display: flex; */
+
+   position: absolute;
+   height: 100dvh;
+   inset: 0;
+
+   cursor: pointer;
+   animation: fadeIn_ArcPeek_CHROME_EXTENSION_ 0.2s ease-out forwards;
+   overflow: hidden;
+   z-index: 10000000000000000;
+   overscroll-behavior: contain !important;
+
+   --wrapperButtonLeftMarginHalf: 8px;
+   --buttonWrapperWidthHalf: 18px;
+}
+
+#__ArcPeek__CHROME_EXTENSION__ .wrapper {
+   border-radius: 6px;
+   background-color: #fff;
+   max-width: 1400px;
+   position: absolute;
+   box-shadow: rgba(17, 17, 26, 0.1) 0px 4px 16px, rgba(17, 17, 26, 0.1) 0px 8px 24px,
+      rgba(17, 17, 26, 0.1) 0px 16px 56px;
+}
+
+#__ArcPeek__CHROME_EXTENSION__ .wrapperButton {
+   all: initial;
+   top: 50px;
+   position: absolute;
+   align-self: start;
+   left: calc(100% + calc(var(--wrapperButtonLeftMarginHalf) * 2));
+}
+
+#__ArcPeek__CHROME_EXTENSION__ .wrapper.slideIn {
+   width: calc(100% - 400px);
+   height: calc(100% - 30px);
+
+   top: calc(50% + 500px);
+   left: calc(50% - var(--buttonWrapperWidthHalf) - var(--wrapperButtonLeftMarginHalf));
+   animation: 0.4s forwards slideIn_ArcPeek_CHROME_EXTENSION_;
+   transform: translate(-50%, -50%);
+}
+
+@keyframes slideIn_ArcPeek_CHROME_EXTENSION_ {
+   100% {
+      width: calc(100% - 150px);
+      top: 50%;
+   }
+}
+
+#__ArcPeek__CHROME_EXTENSION__ .wrapper.growIn {
+   animation: 0.6s forwards growIn_ArcPeek_CHROME_EXTENSION_;
+}
+
+@keyframes growIn_ArcPeek_CHROME_EXTENSION_ {
+   100% {
+      top: 50%;
+      width: calc(100% - 150px);
+      height: calc(100% - 30px);
+      transform: translate(-50%, -50%);
+      left: calc(50% - var(--buttonWrapperWidthHalf) - var(--wrapperButtonLeftMarginHalf));
+   }
+}
+
+@keyframes fadeIn_ArcPeek_CHROME_EXTENSION_ {
+   0% {
+      opacity: 0;
+   }
+   100% {
+      opacity: 1;
+   }
+}
+
+#__ArcPeek__CHROME_EXTENSION__ iframe {
+   all: initial;
+   cursor: initial;
+   width: 100%;
+   height: 100%;
+   outline: 0;
+   border: none;
+   border-radius: 6px;
+   overflow: hidden;
+   background: #fff;
+}
+
+#__ArcPeek__CHROME_EXTENSION__ button {
+   all: initial;
+   display: block;
+   aspect-ratio: 1/1;
+   display: grid;
+   place-items: center;
+   padding: 8px;
+   background-color: #fff;
+   border: none;
+   border-radius: 90000px;
+   cursor: pointer;
+   box-shadow: rgba(50, 50, 93, 0.25) 0 6px 12px -2px, rgba(0, 0, 0, 0.3) 0 3px 7px -3px;
+}
+
+#__ArcPeek__CHROME_EXTENSION__ button:hover {
+   background-color: #ebebeb;
+   transition: background-color 0.2s;
+}
+
+#__ArcPeek__CHROME_EXTENSION__ button + button {
+   margin-top: 15px;
+}
+
+#__ArcPeek__CHROME_EXTENSION__ svg {
+   all: initial;
+}
