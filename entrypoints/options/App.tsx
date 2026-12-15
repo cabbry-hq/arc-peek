@@ -28,23 +28,48 @@ export default function App() {
   const [stored, update] = useSettings();
   /** Slider values while a thumb is held: shown and previewed, saved on release. */
   const [draft, setDraft] = useState<Partial<Pick<Settings, SliderKey>>>({});
-  const commitTimers = useRef<Partial<Record<SliderKey, number>>>({});
+  /** Arrow-key changes waiting to be saved, and their timers. */
+  const pending = useRef<Partial<Record<SliderKey, { value: number; timer: number }>>>({});
+
+  // A tab closed right after an arrow key still saves the change.
+  useEffect(() => {
+    const flush = () => {
+      for (const [key, entry] of Object.entries(pending.current)) {
+        clearTimeout(entry.timer);
+        update({ [key]: entry.value });
+      }
+      pending.current = {};
+    };
+    addEventListener('pagehide', flush);
+    return () => removeEventListener('pagehide', flush);
+  }, [update]);
 
   // One storage read; rendering the defaults first would flash wrong values.
   if (!stored) return null;
   const settings = { ...stored, ...draft };
 
+  const cancelPending = (key: SliderKey) => {
+    clearTimeout(pending.current[key]?.timer);
+    delete pending.current[key];
+  };
+  const save = (key: SliderKey, value: number) => {
+    cancelPending(key);
+    update({ [key]: value });
+    setDraft(({ [key]: _, ...rest }) => rest);
+  };
+
   const slide = (key: SliderKey) => ({
     value: settings[key],
-    onChange: (value: number) => setDraft((d) => ({ ...d, [key]: value })),
+    onChange: (value: number) => {
+      cancelPending(key); // a new drag wins over an older, unsaved change
+      setDraft((d) => ({ ...d, [key]: value }));
+    },
     // Saved on release, not on every step: sync storage allows 120 writes a
-    // minute. Arrow keys commit on every press, so wait for them to pause.
-    onCommit: (value: number) => {
-      clearTimeout(commitTimers.current[key]);
-      commitTimers.current[key] = window.setTimeout(() => {
-        update({ [key]: value });
-        setDraft(({ [key]: _, ...rest }) => rest);
-      }, 250);
+    // minute. Arrow keys commit on every press, so those wait for a pause.
+    onCommit: (value: number, fromKeyboard: boolean) => {
+      if (!fromKeyboard) return save(key, value);
+      cancelPending(key);
+      pending.current[key] = { value, timer: window.setTimeout(() => save(key, value), 250) };
     },
   });
 
@@ -63,7 +88,8 @@ export default function App() {
           variant="outline"
           disabled={isDefault}
           onClick={() => {
-            for (const timer of Object.values(commitTimers.current)) clearTimeout(timer);
+            for (const entry of Object.values(pending.current)) clearTimeout(entry.timer);
+            pending.current = {};
             setDraft({});
             update(DEFAULT_SETTINGS);
           }}
@@ -269,12 +295,18 @@ function SliderRow({
   format: (value: number) => string;
   disabled?: boolean;
   onChange: (value: number) => void;
-  onCommit: (value: number) => void;
+  /** `fromKeyboard`: an arrow key, which commits on every press. */
+  onCommit: (value: number, fromKeyboard: boolean) => void;
 }) {
   const one = (v: number | readonly number[]) => (typeof v === 'number' ? v : (v[0] ?? value));
+  const viaKeys = useRef(false);
   return (
     <Row label={label} muted={disabled} wide>
-      <div className={cn(CONTROL, 'flex items-center gap-3')}>
+      <div
+        className={cn(CONTROL, 'flex items-center gap-3')}
+        onPointerDownCapture={() => (viaKeys.current = false)}
+        onKeyDownCapture={() => (viaKeys.current = true)}
+      >
         <Slider
           className="flex-1"
           value={[value]}
@@ -285,7 +317,7 @@ function SliderRow({
           thumbLabel={label}
           valueText={format}
           onValueChange={(v) => onChange(one(v))}
-          onValueCommitted={(v) => onCommit(one(v))}
+          onValueCommitted={(v) => onCommit(one(v), viaKeys.current)}
         />
         <output className="w-12 shrink-0 text-right text-[13px] text-muted-foreground tabular-nums">
           {format(value)}

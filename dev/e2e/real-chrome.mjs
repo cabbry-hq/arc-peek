@@ -86,24 +86,18 @@ async function hasCaptcha(frame) {
   );
 }
 
-const pageTargets = async () =>
-  new Set((await send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.targetId));
-
-/** New page targets showing `url`'s site: the fallback window, not a tab the user opened meanwhile. */
-async function fallbackWindows(before, url) {
-  const site = new URL(url).hostname.replace(/^www\./, '');
-  const infos = (await send('Target.getTargets')).targetInfos;
-  return infos
-    .filter((t) => t.type === 'page' && !before.has(t.targetId))
-    .filter((t) => {
-      try {
-        return new URL(t.url).hostname.replace(/^www\./, '').endsWith(site) || t.url === 'about:blank';
-      } catch {
-        return false;
-      }
-    })
-    .map((t) => t.targetId);
-}
+/**
+ * Fallback windows the extension has opened: it records each one in session
+ * storage. Only these are ever closed, never a tab or window of the user's.
+ */
+const peekWindowIds = async () =>
+  new Set(
+    await evaluate(
+      store,
+      `chrome.storage.session.get(null).then((all) => Object.keys(all).filter((k) => k.startsWith('peek-window:')).map((k) => Number(k.split(':')[1])))`,
+    ),
+  );
+const closeWindow = (id) => evaluate(store, `chrome.windows.remove(${id}).then(() => true, () => false)`);
 
 // ---------------------------------------------------------------------------
 
@@ -111,6 +105,13 @@ const extDir = path.resolve(DEFAULT_EXT_DIR);
 const { id: extId } = await send('Extensions.loadUnpacked', { path: extDir });
 console.log('extension', extId, 'from', extDir);
 
+// Two background windows: `store` stays on an extension page, where
+// chrome.storage and chrome.windows work; `tab` goes to the sites.
+const { targetId: store } = await send('Target.createTarget', {
+  url: `chrome-extension://${extId}/options.html`,
+  newWindow: true,
+  background: true,
+});
 const { targetId: tab } = await send('Target.createTarget', {
   url: `chrome-extension://${extId}/options.html`,
   newWindow: true,
@@ -119,8 +120,8 @@ const { targetId: tab } = await send('Target.createTarget', {
 await sleep(1000);
 // Known starting point: default settings. This is the user's own profile, so
 // keep what they had and put it back at the end.
-const savedSettings = await evaluate(tab, `chrome.storage.sync.get('settings').then((s) => s.settings ?? null)`);
-await evaluate(tab, `chrome.storage.sync.remove('settings').then(() => true)`);
+const savedSettings = await evaluate(store, `chrome.storage.sync.get('settings').then((s) => s.settings ?? null)`);
+await evaluate(store, `chrome.storage.sync.remove('settings').then(() => true)`);
 fs.mkdirSync(SHOTS_DIR, { recursive: true });
 await cdp(['shot', tab, path.join(SHOTS_DIR, 'real-options.png')]).catch(() => {});
 
@@ -140,7 +141,7 @@ async function runTargets() {
         const r = a.getBoundingClientRect();
         return { x: Math.round(r.left + 20), y: Math.round(r.top + r.height / 2) };
       })()`);
-      const before = await pageTargets();
+      const before = await peekWindowIds();
       await click(tab, pos.x, pos.y, SHIFT);
       // Slow sites (TikTok shows "Please wait..." for ~10 s) get up to 20 s.
       let frame = null;
@@ -148,7 +149,7 @@ async function runTargets() {
       let windows = [];
       for (let waited = 0; waited < 20000; waited += 1000) {
         await sleep(1000);
-        windows = await fallbackWindows(before, url);
+        windows = [...(await peekWindowIds())].filter((id) => !before.has(id));
         frame = await peekedFrame(tab, extId);
         if (windows.length || frame?.url.startsWith('chrome-error://')) break;
         text = frame ? await frameText(frame) : null;
@@ -156,7 +157,7 @@ async function runTargets() {
       }
       if (windows.length) {
         row.result = 'fallback-window';
-        for (const id of windows) await send('Target.closeTarget', { targetId: id });
+        for (const id of windows) await closeWindow(id);
       } else if (!frame) {
         row.result = 'no-frame';
       } else if (frame.url.startsWith('chrome-error://')) {
@@ -166,7 +167,8 @@ async function runTargets() {
         row.result = 'captcha';
         row.detail = frame.url.slice(0, 70);
       } else {
-        row.result = text === 0 ? 'blank' : 'loaded';
+        // null: the frame couldn't be read, which proves nothing either way.
+        row.result = text == null ? 'unknown' : text === 0 ? 'blank' : 'loaded';
         row.detail = `${frame.url.slice(0, 70)}${text == null ? '' : ` text=${text}`}`;
       }
       await cdp(['shot', tab, path.join(SHOTS_DIR, `real-target-${encodeURIComponent(url).slice(0, 60)}.png`)]).catch(() => {});
@@ -250,12 +252,19 @@ try {
   const restore = savedSettings
     ? `chrome.storage.sync.set({ settings: ${JSON.stringify(savedSettings)} }).then(() => true)`
     : `chrome.storage.sync.remove('settings').then(() => true)`;
-  await evaluate(tab, restore).catch((error) => console.error('could not restore settings:', error.message));
+  const restored = await evaluate(store, restore).catch((error) => error);
+  if (restored !== true) {
+    console.error('FAIL could not restore your settings:', restored?.message ?? restored, '\nThey were:', JSON.stringify(savedSettings));
+    process.exitCode = 1;
+  }
   await send('Target.closeTarget', { targetId: tab }).catch(() => {});
+  await send('Target.closeTarget', { targetId: store }).catch(() => {});
   fs.writeFileSync(path.join(SHOTS_DIR, `real-${suite}.json`), JSON.stringify(results, null, 2));
 }
 
 if (results.targets.length) {
   const counts = results.targets.reduce((acc, r) => ((acc[r.result] = (acc[r.result] ?? 0) + 1), acc), {});
   console.log('\nTARGETS', JSON.stringify(counts));
+  // A refused peek is the one outcome that must never happen.
+  if (counts.REFUSED || counts.unknown || counts.error) process.exitCode = 1;
 }

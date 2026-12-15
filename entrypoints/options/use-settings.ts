@@ -1,14 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getSettings, updateSettings, watchSettings, type Settings } from '@/utils/settings';
 
-/**
- * Writes run one after another: updateSettings reads, merges and writes, so
- * two quick changes in parallel would each write over the other's patch.
- */
-let writes: Promise<unknown> = Promise.resolve();
-
+/** The background applies changes one at a time, in the order they're sent. */
 function save(patch: Partial<Settings>) {
-  writes = writes.then(() => updateSettings(patch)).catch(console.error);
+  updateSettings(patch).catch(console.error);
 }
 
 /**
@@ -29,10 +24,10 @@ export function useSettings() {
     };
   }, []);
 
-  const update = (patch: Partial<Settings>) => {
+  const update = useCallback((patch: Partial<Settings>) => {
     setSettings((current) => current && { ...current, ...patch });
     save(patch);
-  };
+  }, []);
 
   return [settings, update] as const;
 }

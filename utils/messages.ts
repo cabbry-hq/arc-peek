@@ -33,7 +33,9 @@ export type ToContent =
   | { type: 'peek:open'; url: string; instant?: boolean }
   | { type: 'peek:close-top' }
   | { type: 'peek:blocked'; peekId: string; url: string }
-  | { type: 'peek:hovered' };
+  | { type: 'peek:hovered' }
+  /** The peek's page was handled elsewhere (a download, a mailto: link): close it quietly. */
+  | { type: 'peek:dismiss'; peekId: string };
 
 export function sendToBackground<T = unknown>(message: ToBackground): Promise<T> {
   return browser.runtime.sendMessage(message);

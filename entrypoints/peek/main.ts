@@ -15,7 +15,7 @@ if (url && /^https?:\/\//i.test(url)) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
-  frame.title = new URL(url).host;
+  frame.title = URL.canParse(url) ? new URL(url).host : url;
   // This page is a secure context, so an http:// frame would be blocked as mixed
   // content. Try https; if the site has none, the background sees the network
   // error and falls back to a window with the original http:// URL.

@@ -63,6 +63,10 @@ export default defineBackground(() => {
   // No popup: the toolbar icon opens the settings page in a tab (or focuses it).
   browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
 
+  // A rule whose peek is gone (its removal failed, or the worker stopped
+  // mid-release) is dropped whenever the worker starts.
+  void dropOrphanRules();
+
   browser.runtime.onInstalled.addListener(async () => {
     await migrateLegacySettings();
     // Rules from an older version would have different ids/shape; start clean.
@@ -99,7 +103,7 @@ export default defineBackground(() => {
     const { tabId, frameId } = details;
     void inTab(tabId, async () => {
       // The page itself navigated away: its peeks are gone, so is the rule.
-      if (frameId === 0) return releaseTab(tabId);
+      if (frameId === 0) return releaseIfActive(tabId);
       if (await recordPeekPage(tabId, frameId, details.url)) return;
       if (await peekOwningFrame(tabId, details.parentFrameId)) {
         await storage.setItem(committedKey(tabId, details.parentFrameId), true);
@@ -124,19 +128,31 @@ export default defineBackground(() => {
       const peek = await peekOwningFrame(tabId, details.parentFrameId);
       if (!peek) return;
       if (!(await storage.getItem(committedKey(tabId, details.parentFrameId)))) {
-        // A download (Content-Disposition: attachment) aborts the frame: the
-        // browser already has the file, and a window would download it again.
-        if (details.error === 'net::ERR_ABORTED') return;
+        // A download, an empty (204) response or a mailto:/app link aborts the
+        // frame: the browser has handled it, and a window would do it again.
+        // Nothing will show, so close the peek quietly. Wait a moment first: a
+        // navigation that replaced this one also aborts it, then commits.
+        // An http:// link is tried over https first, and a hanging attempt can
+        // end aborted too: leave those to the upgrade timer, which opens the
+        // original link in a window.
+        if (details.error === 'net::ERR_ABORTED') {
+          if (/^https:/i.test(peek.url)) {
+            setTimeout(() => void inTab(tabId, () => dismissIfEmpty(tabId, details.parentFrameId, peek.id)), 1000);
+          }
+          return;
+        }
         // Nothing has shown yet: whatever the error, the peek would stay empty.
         // Use the original link (it may be http:// that we tried over https://).
         return reportBlocked(tabId, peek.id, peek.url);
       }
       // The user navigated inside a working peek and the next page refused.
-      if (BLOCKED_ERRORS.has(details.error)) await reportBlocked(tabId, peek.id, details.url);
+      if (BLOCKED_ERRORS.has(details.error)) {
+        await reportBlocked(tabId, peek.id, isWebUrl(details.url) ? details.url : peek.url);
+      }
     });
   });
 
-  browser.tabs.onRemoved.addListener((tabId) => void inTab(tabId, () => releaseTab(tabId)));
+  browser.tabs.onRemoved.addListener((tabId) => void inTab(tabId, () => releaseIfActive(tabId)));
   browser.windows.onRemoved.addListener((windowId) => void storage.removeItem(peekWindowKey(windowId)));
 
   browser.commands.onCommand.addListener((command, tab) => {
@@ -209,7 +225,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       return true;
     }
     case 'peek:open-window':
-      if (!isWebUrl(message.url)) return false;
+      if (!fromTop || !isWebUrl(message.url)) return false;
       await openPeekWindow(message.url, sender.tab?.windowId);
       return true;
     case 'peek:window-escape': {
@@ -280,14 +296,31 @@ async function allowFramingInTab(tabId: number, peekId: string) {
     console.error('[Arc Peek] could not install the header rule', error);
     return false;
   }
-  await storage.setItem(activeTabKey(tabId), peekId);
+  try {
+    await storage.setItem(activeTabKey(tabId), peekId);
+  } catch (error) {
+    // Without its owner recorded, no release would ever remove the rule.
+    console.error('[Arc Peek] could not record the peek', error);
+    await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [id] }).catch(() => {});
+    return false;
+  }
   return true;
 }
 
+/** Releases the tab only if a peek holds it: most navigations have none. */
+async function releaseIfActive(tabId: number) {
+  if (await activePeekId(tabId)) await releaseTab(tabId);
+}
+
 async function releaseTab(tabId: number) {
-  await browser.declarativeNetRequest
-    .updateSessionRules({ removeRuleIds: [ruleIdForTab(tabId)] })
-    .catch(() => {});
+  try {
+    await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleIdForTab(tabId)] });
+  } catch (error) {
+    // Keep the owner recorded, so dropOrphanRules or the next release can
+    // still find the rule.
+    console.error('[Arc Peek] could not remove the header rule', error);
+    return;
+  }
   const all = await browser.storage.session.get(null);
   const prefixes = [`peek-committed:${tabId}:`, `peek-frame:${tabId}:`];
   const keys = Object.keys(all).filter((key) => prefixes.some((p) => key.startsWith(p)));
@@ -345,7 +378,36 @@ function parsePeekPage(frameUrl: string): PeekFrame | null {
 }
 
 function isWebUrl(url: string) {
-  return /^https?:\/\//i.test(url);
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Removes header rules for tabs with no peek recorded (see releaseTab). */
+async function dropOrphanRules() {
+  const rules = await browser.declarativeNetRequest.getSessionRules().catch(() => []);
+  for (const rule of rules) {
+    void inTab(rule.id, async () => {
+      if (!(await activePeekId(rule.id))) {
+        await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [rule.id] }).catch(() => {});
+      }
+    });
+  }
+}
+
+/**
+ * The peek's frame aborted before showing anything (see onErrorOccurred). If
+ * it still hasn't, close the peek without a window, and keep the http upgrade
+ * timer from opening one later.
+ */
+async function dismissIfEmpty(tabId: number, peekFrameId: number, peekId: string) {
+  if ((await activePeekId(tabId)) !== peekId) return;
+  if (await storage.getItem(committedKey(tabId, peekFrameId))) return;
+  await storage.setItem(committedKey(tabId, peekFrameId), true);
+  await sendToTab(tabId, { type: 'peek:dismiss', peekId });
 }
 
 /**

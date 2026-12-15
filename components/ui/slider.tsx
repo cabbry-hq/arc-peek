@@ -51,7 +51,7 @@ function Slider({
             key={index}
             aria-label={thumbLabel}
             getAriaValueText={valueText ? (_formatted, v) => valueText(v) : undefined}
-            className="block size-4 shrink-0 rounded-2xl bg-white shadow-md ring-1 ring-black/10 transition-[color,box-shadow] duration-200 select-none not-dark:bg-clip-padding hover:ring-4 hover:ring-ring/30 focus-visible:ring-4 focus-visible:ring-ring/50 focus-visible:outline-hidden data-disabled:pointer-events-none"
+            className="block size-4 shrink-0 rounded-2xl bg-white shadow-md ring-1 ring-black/10 transition-[color,box-shadow] duration-200 select-none not-dark:bg-clip-padding hover:ring-4 hover:ring-ring/30 focus-visible:ring-4 focus-visible:ring-ring/70 focus-visible:outline-hidden data-disabled:pointer-events-none"
           />
         ))}
       </SliderPrimitive.Control>

@@ -80,7 +80,7 @@ export class PeekView {
               <div class="panel">
                 <iframe class="frame"
                   allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
-                <div class="blocked" hidden>
+                <div class="blocked" role="alert" hidden>
                   <p class="blocked-title">This site can't be shown in a peek.</p>
                   <p class="blocked-host"></p>
                   <div class="blocked-actions">
@@ -110,7 +110,7 @@ export class PeekView {
     this.dialog = root.querySelector('dialog')!;
     this.stage = root.querySelector('.stage')!;
     this.frame = root.querySelector('.frame')!;
-    this.frame.title = `Peek: ${new URL(this.url).host}`;
+    this.frame.title = `Peek: ${hostOf(this.url)}`;
     this.applySettings(this.settings);
     this.bindEvents();
 
@@ -163,10 +163,13 @@ export class PeekView {
   showBlocked(url: string) {
     this.blockedUrl = url;
     const blocked = this.dialog.querySelector<HTMLElement>('.blocked')!;
-    blocked.querySelector('.blocked-host')!.textContent = new URL(url).host;
+    blocked.querySelector('.blocked-host')!.textContent = hostOf(url);
+    // Take focus only from the page being hidden, not from a button the
+    // user is already on.
+    const focused = this.ui?.shadow.activeElement;
     blocked.hidden = false;
     this.frame.hidden = true;
-    blocked.querySelector('button')?.focus();
+    if (!focused || focused === this.frame) blocked.querySelector('button')?.focus();
   }
 
   /**
@@ -196,7 +199,7 @@ export class PeekView {
       if (action === 'close') void this.close();
       const target = this.blockedUrl ?? this.url;
       if (action === 'tab') {
-        window.open(target, '_blank', 'noopener');
+        if (/^https?:/i.test(target)) window.open(target, '_blank', 'noopener');
         void this.close();
       }
       if (action === 'window') {
@@ -248,6 +251,8 @@ export class PeekView {
     const vh = innerHeight;
     let width = this.settings.width;
     let height = this.settings.height;
+    const sizesWidth = edge !== 'bottom';
+    const sizesHeight = edge === 'bottom' || edge === 'corner';
 
     const onMove = (move: PointerEvent) => {
       const dx = move.clientX - start.x;
@@ -267,10 +272,13 @@ export class PeekView {
     const onUp = () => {
       resizing.abort(); // removes all three listeners
       this.dialog.classList.remove('resizing');
-      const size = { width: Math.round(width), height: Math.round(height) };
-      if (size.width === this.settings.width && size.height === this.settings.height) return;
+      // Only what this drag changed: a side edge must not write back a height
+      // that the settings page changed meanwhile.
+      const patch: Partial<Settings> = {};
+      if (sizesWidth && Math.round(width) !== this.settings.width) patch.width = Math.round(width);
+      if (sizesHeight && Math.round(height) !== this.settings.height) patch.height = Math.round(height);
       // Remember the size for every future peek (and other open ones).
-      void updateSettings(size).catch(() => {});
+      if (Object.keys(patch).length > 0) void updateSettings(patch).catch(() => {});
     };
 
     handle.addEventListener('pointermove', onMove, { signal });
@@ -339,6 +347,14 @@ export class PeekView {
     return `translate(${dx}px, ${dy}px) scale(${scale.toFixed(3)})`;
   }
 
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
 
 function toPercent(px: number, total: number) {

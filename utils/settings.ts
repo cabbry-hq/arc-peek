@@ -63,8 +63,8 @@ const CHOICES: { [K in keyof Settings]?: readonly Settings[K][] } = {
  * filling in the rest from the defaults: older versions stored keys that no
  * longer exist (dragLinks, ...).
  */
-function normalize(stored: Partial<Settings> | null | undefined): Settings {
-  const settings = { ...DEFAULT_SETTINGS };
+function normalize(stored: Partial<Settings> | null | undefined, base: Settings = DEFAULT_SETTINGS): Settings {
+  const settings = { ...base };
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     const value = stored?.[key];
     if (typeof value !== typeof DEFAULT_SETTINGS[key]) continue;
@@ -102,7 +102,9 @@ let writes: Promise<unknown> = Promise.resolve();
 /** Read-modify-write, one at a time. Only the background calls this. */
 export function writeSettings(patch: Partial<Settings>): Promise<Settings> {
   const run = writes.then(async () => {
-    const next = normalize({ ...(await getSettings()), ...patch });
+    // An invalid value in the patch keeps the current one, not the default.
+    const current = await getSettings();
+    const next = normalize({ ...current, ...patch }, current);
     await settingsItem.setValue(next);
     return next;
   });

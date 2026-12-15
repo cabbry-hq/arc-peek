@@ -53,6 +53,7 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
   } | null = null;
   // After a completed hold, the release would "click" the link: swallow it.
   let swallowNextClick = false;
+  let swallowTimer = 0;
 
   const cancel = () => {
     if (!pending) return;
@@ -93,7 +94,9 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
   // If none does (released outside the window, over the peek), don't let the
   // flag eat a later, unrelated click.
   ctx.addEventListener(window, 'pointerup', () => {
-    if (swallowNextClick) ctx.setTimeout(() => (swallowNextClick = false), 300);
+    if (!swallowNextClick) return;
+    clearTimeout(swallowTimer);
+    swallowTimer = ctx.setTimeout(() => (swallowNextClick = false), 300);
   }, { capture: true, passive: true });
   // Only the window losing focus: a capture listener also hears every element's
   // blur, and pressing a link blurs whatever had focus (Facebook's email field).
@@ -149,7 +152,8 @@ function showIndicator(style: HoldStyle, el: Element, x: number, y: number, dura
   return {
     cancel: () => leave(120),
     // The spotlight's dim hands over to the peek's backdrop: let it overlap.
-    complete: () => leave(style === 'spotlight' ? 220 : 120),
+    // 300ms: long enough to reach the peek's blur, which starts at ~250ms.
+    complete: () => leave(style === 'spotlight' ? 300 : 120),
   };
 }
 
@@ -158,7 +162,27 @@ function buildIndicator(style: HoldStyle, el: Element, x: number, y: number, dur
   const root = host.attachShadow({ mode: 'closed' });
   // A constructed sheet, not a <style>: the page's CSP can't block it.
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(`:host { all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; }`);
+  // !important: the host is a popover, and the page's own [popover] rules
+  // (margins, borders, a backdrop) would otherwise beat :host. Opacity and
+  // transform stay normal, so the animations can drive them.
+  sheet.replaceSync(`
+    :host {
+      all: initial;
+      display: block !important;
+      position: fixed !important;
+      inset: 0 !important;
+      width: auto !important;
+      height: auto !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+      background: transparent !important;
+      overflow: visible !important;
+      z-index: 2147483647 !important;
+      pointer-events: none !important;
+    }
+    :host::backdrop { display: none !important; }
+  `);
   root.adoptedStyleSheets = [sheet];
   host.style.opacity = '0';
 
@@ -276,7 +300,8 @@ function drawRing(
 
 /**
  * The link itself fills: a tint sweeps across it with an accent underline,
- * line by line for a link that wraps. Only transforms animate.
+ * one strip per line for a link that wraps, all filling together. Only
+ * transforms animate.
  */
 function drawFill(root: ShadowRoot, sheet: CSSStyleSheet, el: Element, filling: KeyframeAnimationOptions, appear: Appear) {
   addRules(sheet, `

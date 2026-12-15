@@ -161,6 +161,9 @@ export default defineContentScript({
         case 'peek:blocked':
           void peeks?.handleBlocked(message.peekId, message.url);
           break;
+        case 'peek:dismiss':
+          void peeks?.dismiss(message.peekId);
+          break;
       }
     };
     browser.runtime.onMessage.addListener(onMessage);
@@ -261,6 +264,11 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     },
 
     /** `url` is the page that failed, which may differ from the link that was peeked. */
+    /** Closes the peek without a window: its page was handled elsewhere. */
+    dismiss(peekId: string) {
+      return stack.find((v) => v.id === peekId)?.close();
+    },
+
     async handleBlocked(peekId: string, url: string) {
       const view = stack.find((v) => v.id === peekId);
       const settings = getSettings();
