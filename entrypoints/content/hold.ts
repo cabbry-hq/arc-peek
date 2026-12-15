@@ -54,6 +54,12 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
   // After a completed hold, the release would "click" the link: swallow it.
   let swallowNextClick = false;
   let swallowTimer = 0;
+  /**
+   * Set when a hold opens a peek, until the next press or release reaches the
+   * page. The release lands on the peek, so in Firefox the page never hears it:
+   * the link stays pressed, and the next mouse move would start dragging it.
+   */
+  let staleDrag = false;
 
   const cancel = () => {
     if (!pending) return;
@@ -64,6 +70,7 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
 
   ctx.addEventListener(window, 'pointerdown', (event) => {
     cancel();
+    staleDrag = false;
     swallowNextClick = false;
     clearTimeout(swallowTimer); // a new press: the last hold's timer is stale
     if (!event.isTrusted || event.button !== 0 || event.pointerType === 'touch') return;
@@ -77,6 +84,7 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
     const timer = window.setTimeout(() => {
       pending = null;
       swallowNextClick = true;
+      staleDrag = true;
       ring.complete();
       options.onComplete(target);
     }, duration);
@@ -88,6 +96,16 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
     if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > MOVE_TOLERANCE) cancel();
   }, { capture: true, passive: true });
 
+  for (const type of ['pointerup', 'pointercancel'] as const) {
+    ctx.addEventListener(window, type, () => (staleDrag = false), { capture: true, passive: true });
+  }
+  // Not passive: it cancels the drag of the link a completed hold left pressed.
+  ctx.addEventListener(window, 'dragstart', (event) => {
+    if (!staleDrag) return;
+    staleDrag = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true });
   for (const type of ['pointerup', 'pointercancel', 'dragstart', 'contextmenu', 'keydown'] as const) {
     ctx.addEventListener(window, type, cancel, { capture: true, passive: true });
   }

@@ -18,7 +18,10 @@ if (surface && CSS.supports('color', surface)) document.documentElement.style.se
 if (url && /^https?:\/\//i.test(url)) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
-  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  // In Firefox, this page's origin (moz-extension://<a random id per install>)
+  // would show in the previewed page's location.ancestorOrigins: an id pages
+  // could track the user by. No referrer hides it there ("null").
+  frame.referrerPolicy = import.meta.env.FIREFOX ? 'no-referrer' : 'strict-origin-when-cross-origin';
   frame.title = URL.canParse(url) ? new URL(url).host : url;
   // This page is a secure context, so an http:// frame would be blocked as mixed
   // content. Try https; if the site has none, the background sees the network

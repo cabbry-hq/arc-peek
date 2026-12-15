@@ -68,6 +68,9 @@ const activeTabKey = (tabId: number) => `session:peek-tab:${tabId}` as const;
 /** Set once anything has committed inside the peek page in frame `peekFrameId`. */
 const committedKey = (tabId: number, peekFrameId: number) =>
   `session:peek-committed:${tabId}:${peekFrameId}` as const;
+/** When the last navigation inside the peek page in frame `peekFrameId` started. */
+const startedKey = (tabId: number, peekFrameId: number) =>
+  `session:peek-started:${tabId}:${peekFrameId}` as const;
 /**
  * Which frames are our peek pages. webNavigation.getFrame() doesn't report
  * chrome-extension:// frames inside web pages, so record them as they load.
@@ -120,7 +123,15 @@ export default defineBackground(() => {
   // commit is looked at, and a late release can't undo the next peek's prepare.
   browser.webNavigation.onBeforeNavigate.addListener((details) => {
     if (details.frameId === 0 || prerendering(details)) return;
-    void inTab(details.tabId, () => recordPeekPage(details.tabId, details.frameId, details.url));
+    const { tabId, parentFrameId, timeStamp } = details;
+    void inTab(tabId, async () => {
+      if (await recordPeekPage(tabId, details.frameId, details.url)) return;
+      // A navigation starting in a peek: a pending dismiss for an earlier abort
+      // is stale (Firefox aborts each cross-origin frame once, then loads it again).
+      if (await peekOwningFrame(tabId, parentFrameId)) {
+        await storage.setItem(startedKey(tabId, parentFrameId), timeStamp);
+      }
+    });
   });
 
   browser.webNavigation.onCommitted.addListener((details) => {
@@ -164,7 +175,8 @@ export default defineBackground(() => {
         // original link in a window.
         if (error === 'net::ERR_ABORTED') {
           if (/^https:/i.test(peek.url)) {
-            setTimeout(() => void inTab(tabId, () => dismissIfEmpty(tabId, details.parentFrameId, peek.id)), 1000);
+            const abortedAt = details.timeStamp;
+            setTimeout(() => void inTab(tabId, () => dismissIfEmpty(tabId, details.parentFrameId, peek.id, abortedAt)), 1000);
           }
           return;
         }
@@ -256,14 +268,19 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       // it is inside a peek: 0 for the page the peek shows, 1 for a frame in
       // that page, and so on; null outside peeks.
       if (!hasTab || sender.frameId == null) return null;
-      let frameId = sender.frameId;
-      for (let depth = 0; frameId > 0 && depth < 32; depth++) {
-        const frame = await browser.webNavigation.getFrame({ tabId, frameId }).catch(() => null);
-        if (!frame || frame.parentFrameId < 0) return null;
-        if (await peekOwningFrame(tabId, frame.parentFrameId)) return depth;
-        frameId = frame.parentFrameId;
-      }
-      return null;
+      const start = sender.frameId;
+      // In the tab's queue: after the peek page's own navigation is recorded.
+      return inTab(tabId, async () => {
+        if (!(await activePeekId(tabId))) return null; // most frames: no peek open
+        let frameId = start;
+        for (let depth = 0; frameId > 0 && depth < 32; depth++) {
+          const frame = await browser.webNavigation.getFrame({ tabId, frameId }).catch(() => null);
+          if (!frame || frame.parentFrameId < 0) return null;
+          if (await peekOwningFrame(tabId, frame.parentFrameId)) return depth;
+          frameId = frame.parentFrameId;
+        }
+        return null;
+      });
     }
     case 'peek:open-window':
       if (!fromTop || !isWebUrl(message.url)) return false;
@@ -271,7 +288,8 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       return true;
     case 'peek:surface':
       // The origin comes from Chrome, not the message: a page can only speak for itself.
-      if (!sender.url || !isWebUrl(sender.url)) return false;
+      // Nothing is kept from private windows.
+      if (!sender.url || !isWebUrl(sender.url) || sender.tab?.incognito) return false;
       await rememberSurface(new URL(sender.url).origin, message.color);
       return true;
     case 'peek:window-escape': {
@@ -369,7 +387,7 @@ async function releaseTab(tabId: number) {
     setTimeout(() => void dropOrphanRules(), 5000);
   }
   const all = await browser.storage.session.get(null);
-  const prefixes = [`peek-committed:${tabId}:`, `peek-frame:${tabId}:`];
+  const prefixes = [`peek-committed:${tabId}:`, `peek-frame:${tabId}:`, `peek-started:${tabId}:`];
   const keys = Object.keys(all).filter((key) => prefixes.some((p) => key.startsWith(p)));
   await browser.storage.session.remove([...keys, `peek-tab:${tabId}`]);
 }
@@ -450,9 +468,11 @@ async function dropOrphanRules() {
  * it still hasn't, close the peek without a window, and keep the http upgrade
  * timer from opening one later.
  */
-async function dismissIfEmpty(tabId: number, peekFrameId: number, peekId: string) {
+async function dismissIfEmpty(tabId: number, peekFrameId: number, peekId: string, abortedAt: number) {
   if ((await activePeekId(tabId)) !== peekId) return;
   if (await storage.getItem(committedKey(tabId, peekFrameId))) return;
+  // Another navigation started after the abort: its own commit or error decides.
+  if (((await storage.getItem<number>(startedKey(tabId, peekFrameId))) ?? 0) > abortedAt) return;
   await storage.setItem(committedKey(tabId, peekFrameId), true);
   await sendToTab(tabId, { type: 'peek:dismiss', peekId });
 }
@@ -478,7 +498,9 @@ async function openPeekWindow(url: string, opener?: Browser.tabs.Tab) {
     bounds.top = Math.round(parent.top + (parent.height - bounds.height) / 2);
   }
 
-  const options: Browser.windows.CreateData = { url, type: 'popup', focused: true };
+  // A link from a private window opens in a private window.
+  const incognito = opener?.incognito ?? parent?.incognito ?? false;
+  const options: Browser.windows.CreateData = { url, type: 'popup', focused: true, incognito };
   // Chrome rejects bounds that are mostly off-screen (multi-monitor setups,
   // odd window states). A default-sized window beats no window.
   const created = await browser.windows

@@ -2,10 +2,11 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'wxt';
 
 /**
- * The oldest Firefox the add-on is for: 140 is the first to show the add-on's
- * data declaration when it's installed (see data_collection_permissions).
+ * The oldest Firefox the add-on is for: the 153 ESR. 140 can't animate a
+ * dialog's ::backdrop (so every peek fell back to a window) and has no
+ * Navigation API, which keeps frame-busters from taking over the tab.
  */
-const FIREFOX_MIN = '140.0';
+const FIREFOX_MIN = '153.0';
 
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({

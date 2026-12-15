@@ -4,6 +4,7 @@
   "version": "1.4.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.11.2",
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",

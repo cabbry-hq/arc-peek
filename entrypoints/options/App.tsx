@@ -362,6 +362,9 @@ function ModifierRow({ settings, update }: { settings: Settings; update: (patch:
 }
 
 /** Chrome gives "Alt+Shift+P" (Windows, Linux) or "⌥⇧P" (macOS). */
+/** Firefox 137+; not in the Chrome-based types. */
+type FirefoxCommands = typeof browser.commands & { openShortcutSettings(): Promise<void> };
+
 const keysOf = (shortcut: string) => (shortcut.includes('+') ? shortcut.split('+') : [...shortcut]);
 
 function ShortcutRow() {
@@ -373,8 +376,11 @@ function ShortcutRow() {
     });
   }, []);
 
-  // Chromium only; Firefox manages shortcuts from about:addons.
-  const edit = () => void browser.tabs.create({ url: 'chrome://extensions/shortcuts' });
+  // Firefox opens its own shortcut settings (about:addons can't be opened as a tab).
+  const edit = () =>
+    void (import.meta.env.FIREFOX
+      ? (browser.commands as FirefoxCommands).openShortcutSettings()
+      : browser.tabs.create({ url: 'chrome://extensions/shortcuts' }));
 
   return (
     <Row label="Keyboard shortcut" hint="Peeks the link under the pointer">

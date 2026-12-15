@@ -166,13 +166,16 @@ export default defineContentScript({
 /**
  * How deep inside a peek this frame is: 0 for the page a peek shows, 1 for a
  * frame in that page, and so on; null outside peeks. Chrome lists the frame's
- * ancestors in location.ancestorOrigins. Firefox has no such list, so the
- * background works it out from the tab's frame tree.
+ * ancestors in location.ancestorOrigins. In Firefox the peek page hides itself
+ * there (see peek/main.ts), so the background works it out from the tab's
+ * frame tree.
  */
 async function peekDepth(isTop: boolean): Promise<number | null> {
   if (isTop) return null;
   const ancestors = location.ancestorOrigins;
-  if (!ancestors) return sendToBackground<number | null>({ type: 'peek:depth' }).catch(() => null);
+  if (import.meta.env.FIREFOX || !ancestors) {
+    return sendToBackground<number | null>({ type: 'peek:depth' }).catch(() => null);
+  }
   const peekOrigin = new URL(browser.runtime.getURL('/')).origin;
   const depth = Array.from(ancestors).indexOf(peekOrigin);
   return depth === -1 ? null : depth;

@@ -43,7 +43,11 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const SIZE_LIMITS = { min: 40, max: 100 } as const;
-export const HOLD_LIMITS = { min: 250, max: 1200 } as const;
+/**
+ * Firefox opens its own Link Preview after a 1 s press, over the peek, and it
+ * then eats the next Esc or click. Holds there stay well under that.
+ */
+export const HOLD_LIMITS = { min: 250, max: import.meta.env.FIREFOX ? 900 : 1200 } as const;
 
 export const settingsItem = storage.defineItem<Settings>('sync:settings', {
   fallback: DEFAULT_SETTINGS,

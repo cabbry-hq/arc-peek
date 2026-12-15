@@ -305,10 +305,14 @@ export class PeekView {
       () => {}, // cancelled by an early close
     );
 
-    this.dialog.animate(
-      { opacity: [0, 1] },
-      { pseudoElement: '::backdrop', duration: 220, easing: EASE_OUT },
-    );
+    try {
+      this.dialog.animate(
+        { opacity: [0, 1] },
+        { pseudoElement: '::backdrop', duration: 220, easing: EASE_OUT },
+      );
+    } catch {
+      // Decoration only: older Firefox can't animate ::backdrop and throws.
+    }
     if (reducedMotion()) {
       return landed(this.stage.animate({ opacity: [0, 1] }, { duration: 150, easing: EASE_OUT }));
     }

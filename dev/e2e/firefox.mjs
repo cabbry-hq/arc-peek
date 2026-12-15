@@ -1,7 +1,6 @@
 // Arc Peek in Firefox: open, header rule, Escape from inside the peek, the
-// site's surface, the window fallback, click-and-hold, no nested peeks. Runs
-// twice: with location.ancestorOrigins (Firefox 14x+) and without it (Firefox
-// 140, where the background works out which frames are inside a peek).
+// site's surface, the add-on's origin hidden from the site, the window
+// fallback, click-and-hold, no nested peeks, the click after a hold.
 //
 //   pnpm build:firefox
 //   (cd dev && python3 -m http.server 5180 --bind 127.0.0.1)
@@ -63,6 +62,10 @@ async function run(mode, prefs) {
     check('header rule installed while open', s.rules === 1, JSON.stringify(s));
     check('the peeked page reports its surface', s.surfaces.includes('https://example.com'), s.surfaces);
     await ff.screenshot(tab, `${SHOTS_DIR}/firefox-${mode}-peek.png`);
+    // The peek page's origin carries an id unique to this install: pages mustn't see it.
+    const shown = (await ff.tree(tab))[0].children[0].children[0].context;
+    const ancestors = await ff.evaluate(shown, () => [...(location.ancestorOrigins ?? [])]);
+    check("the previewed page can't see the add-on's origin", !ancestors.some((o) => o.startsWith('moz-extension:')), JSON.stringify(ancestors));
 
     // 2. Escape with focus inside the previewed page closes the peek: only a
     //    frame that knows it is inside a peek asks the background to.
@@ -128,12 +131,12 @@ async function run(mode, prefs) {
     check('Escape closes the peek after a navigation inside it', (await peeks()).length === 0);
 
     // 7. After a peek opened by a hold (the button came up over the sheet),
-    //    the next click on the page still completes. Under WebDriver input it
-    //    doesn't (no mouseup reaches the page); unconfirmed with a real mouse.
+    //    the next click on the page still completes: the drag of the link the
+    //    hold left pressed is cancelled (hold.ts, staleDrag).
     at = await linkAt('https://example.com/');
     await ff.click(tab, at.x, at.y, { shift: true });
     await sleep(3000);
-    check('a click after a hold-opened peek still peeks (KNOWN: fails under WebDriver)', (await peeks()).length === 1);
+    check('a click after a hold-opened peek still peeks', (await peeks()).length === 1);
   } catch (error) {
     check(`${mode}: ran to the end`, false, error.message);
   } finally {
@@ -141,5 +144,4 @@ async function run(mode, prefs) {
   }
 }
 
-await run('ancestorOrigins', {});
-await run('no-ancestorOrigins', { 'dom.location.ancestorOrigins.enabled': false });
+await run('firefox', {});

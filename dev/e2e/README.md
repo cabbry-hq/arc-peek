@@ -13,7 +13,7 @@ real sites. Install dependencies in this folder with
 | `theme.mjs <extDir> <label> <light\|dark> [host]` | Frame and buttons follow the page behind; a second peek of a site starts on its remembered colour | Throwaway Chromium |
 | `fallback.mjs [extDir]` | http-only and blocked sites open in a window; Esc closes it | Throwaway Chromium |
 | `hang.mjs`, `bust.mjs` | https upgrade that never answers; same-origin frame-buster | Throwaway Chromium |
-| `firefox.mjs [extDir]` | Peek, header rule, Esc from inside, surface, window fallback, click-and-hold, no nested peeks; with and without `location.ancestorOrigins` | Throwaway headless Firefox |
+| `firefox.mjs [extDir]` | Peek, header rule, Esc from inside, surface, add-on origin hidden from pages, window fallback, click-and-hold, no nested peeks, the click after a hold | Throwaway headless Firefox |
 
 Use `real-chrome.mjs` for reliable site results. The throwaway browser hits
 captchas and bot walls (PayPal, NYT, Stack Overflow) after a few runs. It needs
@@ -36,9 +36,6 @@ can't load add-ons, so `gecko.mjs` drives Firefox itself through `geckodriver`
 (WebDriver BiDi). It needs `firefox`, `geckodriver` and `zip` on the PATH, and
 uses its own BiDi port, away from Chrome's debugging port.
 
-The second run switches off `location.ancestorOrigins`, as in Firefox 140, so
-the background's frame-tree answer (`peek:depth`) gets tested too.
-
-The last check, a click after a peek opened by a hold, fails under WebDriver:
-the release over the sheet seems to leave the press captured, and the next
-click gets no mouseup. It's not yet confirmed with a real mouse.
+In Firefox a frame learns it is inside a peek from the background
+(`peek:depth`), never from `location.ancestorOrigins`: the peek page hides its
+origin there, which carries an id unique to the install.
