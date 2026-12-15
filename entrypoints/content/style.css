@@ -10,9 +10,9 @@ dialog.peek {
   --frame: 8px;
   --frame-fill: light-dark(rgb(233 235 239 / 0.92), rgb(64 65 70 / 0.82));
   --frame-edge: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
-  --button-bg: #fff;
-  --button-hover: #ececec;
-  --button-fg: #3c4043;
+  --button-bg: light-dark(#fff, #2b2c2f);
+  --button-hover: light-dark(#ececec, #3a3b3f);
+  --button-fg: light-dark(#3c4043, #e3e3e3);
 
   position: fixed;
   inset: 0;
@@ -27,16 +27,14 @@ dialog.peek {
   overflow: hidden;
   outline: none;
   overscroll-behavior: contain;
-  color-scheme: light dark;
+  color-scheme: light;
   font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
-
-@media (prefers-color-scheme: dark) {
-  dialog.peek {
-    --button-bg: #2b2c2f;
-    --button-hover: #3a3b3f;
-    --button-fg: #e3e3e3;
-  }
+/* Light or dark from the page behind the sheet (theme.ts), which flips every
+   light-dark() here. A rule, not an inline color-scheme: the build lowers
+   light-dark() to variables that only color-scheme rules in CSS switch. */
+dialog.peek[data-scheme='dark'] {
+  color-scheme: dark;
 }
 
 /* Backdrop styles. The blur comes in only once the sheet has nearly landed
@@ -94,13 +92,15 @@ dialog.peek[data-settled][data-backdrop='none']::backdrop {
 }
 
 .panel {
-  /* The sheet's surface, matched to the system theme (and to peek.html's). */
+  /* The blocked message's surface, matched to the frame. */
   --surface: light-dark(#fff, #1c1c1e);
   position: absolute;
   inset: 0;
   border-radius: var(--radius);
   overflow: hidden;
-  background: var(--surface);
+  /* While the page loads: the colour that site painted last time (set from
+     peek-view.ts, as is peek.html's), else white, as most sites are. */
+  background: var(--page-surface, #fff);
   box-shadow:
     0 0 0 var(--frame) var(--frame-fill),
     0 0 0 calc(var(--frame) + 1px) var(--frame-edge),
