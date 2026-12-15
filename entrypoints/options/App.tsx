@@ -1,5 +1,5 @@
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Kbd, KbdGroup } from '@/components/ui/kbd';
 import { Segmented } from '@/components/ui/segmented';
@@ -28,6 +28,7 @@ export default function App() {
   const [stored, update] = useSettings();
   /** Slider values while a thumb is held: shown and previewed, saved on release. */
   const [draft, setDraft] = useState<Partial<Pick<Settings, SliderKey>>>({});
+  const commitTimers = useRef<Partial<Record<SliderKey, number>>>({});
 
   // One storage read; rendering the defaults first would flash wrong values.
   if (!stored) return null;
@@ -36,10 +37,14 @@ export default function App() {
   const slide = (key: SliderKey) => ({
     value: settings[key],
     onChange: (value: number) => setDraft((d) => ({ ...d, [key]: value })),
-    // Saved on release, not on every step: sync storage allows 120 writes a minute.
+    // Saved on release, not on every step: sync storage allows 120 writes a
+    // minute. Arrow keys commit on every press, so wait for them to pause.
     onCommit: (value: number) => {
-      update({ [key]: value });
-      setDraft(({ [key]: _, ...rest }) => rest);
+      clearTimeout(commitTimers.current[key]);
+      commitTimers.current[key] = window.setTimeout(() => {
+        update({ [key]: value });
+        setDraft(({ [key]: _, ...rest }) => rest);
+      }, 250);
     },
   });
 
@@ -58,6 +63,7 @@ export default function App() {
           variant="outline"
           disabled={isDefault}
           onClick={() => {
+            for (const timer of Object.values(commitTimers.current)) clearTimeout(timer);
             setDraft({});
             update(DEFAULT_SETTINGS);
           }}
@@ -91,7 +97,7 @@ export default function App() {
             disabled={!settings.holdToPeek}
             {...slide('holdDuration')}
           />
-          <Row label="Hold style" muted={!settings.holdToPeek}>
+          <Row label="Hold style" muted={!settings.holdToPeek} wide>
             <Segmented
               label="Hold style"
               className={CONTROL}
@@ -115,7 +121,7 @@ export default function App() {
           </div>
           <SliderRow label="Width" min={SIZE_LIMITS.min} max={SIZE_LIMITS.max} step={1} format={percent} {...slide('width')} />
           <SliderRow label="Height" min={SIZE_LIMITS.min} max={SIZE_LIMITS.max} step={1} format={percent} {...slide('height')} />
-          <Row label="Animation">
+          <Row label="Animation" wide>
             <Segmented
               label="Animation"
               className={CONTROL}
@@ -127,7 +133,7 @@ export default function App() {
               ]}
             />
           </Row>
-          <Row label="Background">
+          <Row label="Background" wide>
             <Segmented
               label="Background"
               className={CONTROL}
@@ -150,7 +156,7 @@ export default function App() {
               : 'Shows a message in the peek with buttons to open the page in a window or a new tab.'
           }
         >
-          <Row label="Action">
+          <Row label="Instead" wide>
             <Segmented
               label="When a site can't be previewed"
               className={CONTROL}
@@ -168,8 +174,11 @@ export default function App() {
   );
 }
 
-/** Every control on the right of a row has this width, so their edges line up. */
-const CONTROL = 'w-[min(280px,56%)] shrink-0';
+/**
+ * Every control on the right of a row has this width, so their edges line up.
+ * On a narrow window the row stacks (Row `wide`) and the control takes it all.
+ */
+const CONTROL = 'w-full shrink-0 sm:w-[min(280px,56%)]';
 
 /** A settings group: its title and one note on the left, the controls in a card on the right. */
 function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
@@ -194,17 +203,25 @@ function Row({
   hint,
   htmlFor,
   muted,
+  wide,
   children,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   htmlFor?: string;
   muted?: boolean;
+  /** Holds a CONTROL-width control: stacks under the label on narrow windows. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const Label = htmlFor ? 'label' : 'div';
   return (
-    <div className="flex min-h-14 items-center justify-between gap-4 py-3">
+    <div
+      className={cn(
+        'flex min-h-14 items-center justify-between gap-4 py-3',
+        wide && 'max-sm:flex-col max-sm:items-stretch max-sm:gap-2.5',
+      )}
+    >
       <Label htmlFor={htmlFor} className="flex min-w-0 flex-col gap-0.5">
         <span className={cn('text-[14px] font-medium', muted && 'text-muted-foreground')}>{label}</span>
         {hint && <span className="text-[13px] text-muted-foreground">{hint}</span>}
@@ -256,7 +273,7 @@ function SliderRow({
 }) {
   const one = (v: number | readonly number[]) => (typeof v === 'number' ? v : (v[0] ?? value));
   return (
-    <Row label={label} muted={disabled}>
+    <Row label={label} muted={disabled} wide>
       <div className={cn(CONTROL, 'flex items-center gap-3')}>
         <Slider
           className="flex-1"
@@ -302,7 +319,12 @@ function ModifierRow({ settings, update }: { settings: Settings; update: (patch:
         </Select>
         <label htmlFor={id}>+ click</label>
       </div>
-      <Switch id={id} checked={settings.modifierClick} onCheckedChange={(modifierClick) => update({ modifierClick })} />
+      <Switch
+        id={id}
+        aria-label={`${MODIFIERS[settings.clickModifier]} + click a link`}
+        checked={settings.modifierClick}
+        onCheckedChange={(modifierClick) => update({ modifierClick })}
+      />
     </div>
   );
 }

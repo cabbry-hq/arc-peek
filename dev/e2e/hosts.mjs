@@ -2,7 +2,7 @@
 // with shift+click and with click-and-hold, then close with Esc and a backdrop
 // click. Closing is polled, so a slow close shows up as a time, not a failure.
 // usage: node hosts.mjs <extensionDir> <label> [filter]
-import { launch, serviceWorker, SHOTS_DIR, pressEscape } from './launch.mjs';
+import { launch, serviceWorker, SHOTS_DIR, pressEscape, check, OPEN_PEEKS } from './launch.mjs';
 import { HOST_PAGES } from './sites.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,11 +17,7 @@ const ctx = await launch(extDir);
 const sw = await serviceWorker(ctx);
 const extId = new URL(sw.url()).host;
 
-const peekState = (page) =>
-  page.evaluate(() => {
-    const hosts = [...document.querySelectorAll('arc-peek-view')];
-    return hosts.filter((h) => h.shadowRoot?.querySelector('dialog')?.open).length;
-  });
+const peekState = (page) => page.evaluate(OPEN_PEEKS);
 
 /** ms until no peek is open, or null if one is still open after `limit` ms. */
 async function timeToClose(page, limit = 5000) {
@@ -33,13 +29,16 @@ async function timeToClose(page, limit = 5000) {
   return null;
 }
 
-/** Where keyboard focus is: the chain of focused frames, top first. */
-const focusChain = (page) =>
-  page.evaluate(() => {
-    const el = document.activeElement;
-    const host = el?.localName === 'arc-peek-view' ? el.shadowRoot?.activeElement : null;
-    return [el?.localName, host?.localName, document.hasFocus()].filter((x) => x !== undefined).join('>');
-  });
+/**
+ * Where keyboard focus is: the focused element of the top page, then whether
+ * the previewed page (the peek page's own frame) has focus.
+ */
+async function focusChain(page) {
+  const top = await page.evaluate(() => [document.activeElement?.localName, document.hasFocus()].join('>'));
+  const peek = page.frames().find((f) => f.url().startsWith(`chrome-extension://${extId}/peek.html`));
+  const inner = await peek?.childFrames()[0]?.evaluate(() => document.hasFocus()).catch(() => null);
+  return `${top}>${inner ? 'previewed-page' : 'not-in-page'}`;
+}
 
 async function targetFrameStatus(page) {
   const peek = page.frames().find((f) => f.url().startsWith(`chrome-extension://${extId}/peek.html`));
@@ -123,6 +122,9 @@ for (const host of HOSTS) {
     row.result = 'error: ' + String(e.message).split('\n')[0];
   }
   console.log(JSON.stringify(row));
+  // The one outcome that must never happen: a site refusing inside the peek.
+  if (row.shiftClick === 'REFUSED' || row.hold === 'REFUSED') check(`${host} not refused`, false);
+  if (row.ringLeft) check(`${host} no hold indicator left`, false);
   for (const p of ctx.pages()) if (p !== page) await p.close().catch(() => {});
   await page.close();
 }

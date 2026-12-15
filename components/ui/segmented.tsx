@@ -31,7 +31,9 @@ function Segmented<T extends string>({
     <TabsPrimitive.Root value={value} onValueChange={(next) => onValueChange(next as T)} className={className}>
       <TabsPrimitive.List
         aria-label={label}
-        className="relative flex h-7 w-full items-stretch rounded-[9px] bg-muted p-[3px] data-disabled:opacity-50 dark:bg-white/[0.06]"
+        // A setting, not tabs: an arrow key picks the option, as in a radio group.
+        activateOnFocus
+        className="relative flex min-h-7 w-full items-stretch rounded-[9px] bg-muted p-[3px] data-disabled:opacity-50 dark:bg-white/[0.06]"
         data-disabled={disabled || undefined}
       >
         <TabsPrimitive.Indicator
@@ -48,9 +50,9 @@ function Segmented<T extends string>({
             value={option.value}
             disabled={disabled}
             className={cn(
-              "relative z-10 flex flex-1 items-center justify-center rounded-[6px] px-2.5 text-[12.5px] font-medium whitespace-nowrap text-muted-foreground outline-none",
+              "relative z-10 flex flex-1 items-center justify-center rounded-[6px] px-2.5 py-0.5 text-center text-[12.5px] leading-tight font-medium text-balance text-muted-foreground outline-none",
               "transition-colors duration-150 hover:text-foreground data-active:text-foreground",
-              "focus-visible:ring-2 focus-visible:ring-ring/60",
+              "focus-visible:ring-2 focus-visible:ring-ring",
             )}
           >
             {option.label}

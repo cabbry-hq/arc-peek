@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type Ref } from 'react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { Settings } from '@/utils/settings';
 
@@ -71,51 +72,49 @@ export function PeekPreview({ settings }: { settings: Settings }) {
 
   return (
     // Drawn at 320 units wide and scaled with the card: `u(n)` is n units in px.
-    <div className="@container overflow-hidden rounded-lg border border-border bg-background shadow-[0_1px_2px_rgb(0_0_0/0.05)]">
-      <div style={{ ['--u' as string]: 'calc(100cqw / 320)' }}>
-        <div
-          className="flex items-center border-b border-border bg-muted/70 dark:bg-white/[0.04]"
-          style={{ height: u(18), gap: u(3.5), paddingInline: u(7) }}
-        >
-          {[0, 1, 2].map((dot) => (
-            <span key={dot} className="rounded-full bg-foreground/15" style={{ width: u(5), height: u(5) }} />
-          ))}
-          <span className="mx-auto w-2/5 rounded-full bg-foreground/[0.07]" style={{ height: u(8) }} />
-          <span style={{ width: u(22) }} />
-        </div>
-
-        <div ref={viewport} className="relative aspect-[16/8.6] overflow-hidden bg-muted/40 dark:bg-white/[0.02]">
-          <FakePage linkRef={link} />
-          <div ref={backdrop} className={cn('absolute inset-0', BACKDROP[settings.backdrop])} />
+    <div className="flex flex-col items-end gap-2">
+      <div className="@container w-full overflow-hidden rounded-lg border border-border bg-background shadow-[0_1px_2px_rgb(0_0_0/0.05)]">
+        <div style={{ ['--u' as string]: 'calc(100cqw / 320)' }}>
           <div
-            ref={stage}
-            className="absolute inset-0 m-auto overflow-hidden bg-background shadow-[0_2px_6px_rgb(0_0_0/0.14),0_8px_20px_rgb(0_0_0/0.12)] ring-1 ring-foreground/10 dark:bg-[oklch(0.22_0.008_265)]"
-            style={{
-              width: `min(${settings.width}%, calc(100% - ${u(10)}))`,
-              height: `min(${settings.height}%, calc(100% - ${u(6)}))`,
-              borderRadius: u(5),
-            }}
+            className="flex items-center border-b border-border bg-muted/70 dark:bg-white/[0.04]"
+            style={{ height: u(18), gap: u(3.5), paddingInline: u(7) }}
           >
-            <div className="h-[34%] bg-gradient-to-br from-primary/35 to-primary/10" />
-            <div className="flex flex-col" style={{ gap: u(5), padding: u(9) }}>
-              <Line width="60%" height={7} tone="bg-foreground/20" />
-              <Line width="100%" />
-              <Line width="92%" />
-              <Line width="80%" />
-              <Line width="96%" />
-              <Line width="70%" />
-            </div>
+            {[0, 1, 2].map((dot) => (
+              <span key={dot} className="rounded-full bg-foreground/15" style={{ width: u(5), height: u(5) }} />
+            ))}
+            <span className="mx-auto w-2/5 rounded-full bg-foreground/[0.07]" style={{ height: u(8) }} />
+            <span style={{ width: u(22) }} />
           </div>
 
-          <button
-            type="button"
-            onClick={play}
-            className="absolute right-2.5 bottom-2.5 inline-flex h-7 items-center rounded-full bg-background/85 px-3 text-[12px] font-medium text-muted-foreground shadow-sm ring-1 ring-foreground/10 backdrop-blur transition-[color,scale] duration-150 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.97]"
-          >
-            Replay animation
-          </button>
+          <div ref={viewport} className="relative aspect-[16/8.6] overflow-hidden bg-muted/40 dark:bg-white/[0.02]">
+            <FakePage linkRef={link} />
+            <div ref={backdrop} className={cn('absolute inset-0', BACKDROP[settings.backdrop])} />
+            <div
+              ref={stage}
+              className="absolute inset-0 m-auto overflow-hidden bg-background shadow-[0_2px_6px_rgb(0_0_0/0.14),0_8px_20px_rgb(0_0_0/0.12)] ring-1 ring-foreground/10 dark:bg-[oklch(0.22_0.008_265)]"
+              style={{
+                width: `min(${settings.width}%, calc(100% - ${u(10)}))`,
+                height: `min(${settings.height}%, calc(100% - ${u(6)}))`,
+                borderRadius: u(5),
+              }}
+            >
+              <div className="h-[34%] bg-gradient-to-br from-primary/35 to-primary/10" />
+              <div className="flex flex-col" style={{ gap: u(5), padding: u(9) }}>
+                <Line width="60%" height={7} tone="bg-foreground/20" />
+                <Line width="100%" />
+                <Line width="92%" />
+                <Line width="80%" />
+                <Line width="96%" />
+                <Line width="70%" />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+      {/* Below the preview, not on it: over the fake page it covered the sheet. */}
+      <Button variant="ghost" size="sm" className="-mr-2 text-muted-foreground" onClick={play}>
+        Replay animation
+      </Button>
     </div>
   );
 }

@@ -18,11 +18,8 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const RING_START = CIRCUMFERENCE - 0.1;
 /** The completion beat: the last stretch of the fill, at most this long. */
 const RING_POP_MS = 90;
-/** The arc's colour once full. Brighter and more saturated than ACCENT, which
- * looked dim against the dark band. */
-const RING_DONE = '#3d9bff';
-
-const ACCENT = '#4f8cff';
+/** The one accent blue: the ring once full, the fill style, the peek's loading bar. */
+const ACCENT = '#3d9bff';
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
 export interface HoldTarget {
@@ -92,6 +89,12 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
   for (const type of ['pointerup', 'pointercancel', 'dragstart', 'contextmenu', 'keydown'] as const) {
     ctx.addEventListener(window, type, cancel, { capture: true, passive: true });
   }
+  // The click that follows a completed hold comes right after its pointerup.
+  // If none does (released outside the window, over the peek), don't let the
+  // flag eat a later, unrelated click.
+  ctx.addEventListener(window, 'pointerup', () => {
+    if (swallowNextClick) ctx.setTimeout(() => (swallowNextClick = false), 300);
+  }, { capture: true, passive: true });
   // Only the window losing focus: a capture listener also hears every element's
   // blur, and pressing a link blurs whatever had focus (Facebook's email field).
   ctx.addEventListener(window, 'blur', (event) => {
@@ -120,11 +123,37 @@ interface Indicator {
 }
 
 /**
- * Shows the hold's progress. Each style fills over the hold with `linear`
- * easing (it's progress, and progress shouldn't ease) after SHOW_DELAY, and
- * leaves with a 120ms fade: the peek opening is the confirmation.
+ * Shows the hold's progress. Nothing is drawn for the first SHOW_DELAY, so an
+ * ordinary click never builds or flashes anything. Then each style fills over
+ * the rest of the hold with `linear` easing (it's progress, and progress
+ * shouldn't ease), and leaves with a short fade: the peek opening is the
+ * confirmation.
  */
 function showIndicator(style: HoldStyle, el: Element, x: number, y: number, duration: number): Indicator {
+  let host: HTMLElement | null = null;
+  const timer = window.setTimeout(() => {
+    host = buildIndicator(style, el, x, y, Math.max(duration - SHOW_DELAY, 1));
+  }, SHOW_DELAY);
+
+  const leave = (ms: number) => {
+    clearTimeout(timer);
+    const shown = host;
+    if (!shown) return;
+    const out = shown.animate([{ opacity: getComputedStyle(shown).opacity }, { opacity: 0 }], {
+      duration: ms,
+      easing: EASE_OUT,
+      fill: 'forwards',
+    });
+    out.finished.then(() => shown.remove(), () => shown.remove());
+  };
+  return {
+    cancel: () => leave(120),
+    // The spotlight's dim hands over to the peek's backdrop: let it overlap.
+    complete: () => leave(style === 'spotlight' ? 220 : 120),
+  };
+}
+
+function buildIndicator(style: HoldStyle, el: Element, x: number, y: number, duration: number) {
   const host = document.createElement('arc-peek-hold');
   const root = host.attachShadow({ mode: 'closed' });
   // A constructed sheet, not a <style>: the page's CSP can't block it.
@@ -134,16 +163,10 @@ function showIndicator(style: HoldStyle, el: Element, x: number, y: number, dura
   host.style.opacity = '0';
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const filling: KeyframeAnimationOptions = {
-    duration: Math.max(duration - SHOW_DELAY, 1),
-    delay: SHOW_DELAY,
-    easing: 'linear',
-    fill: 'forwards',
-  };
+  const filling: KeyframeAnimationOptions = { duration, easing: 'linear', fill: 'forwards' };
   const appear = (keyframes: Keyframe[]) =>
     host.animate(reduced ? [{ opacity: 0 }, { opacity: 1 }] : keyframes, {
       duration: 140,
-      delay: SHOW_DELAY,
       easing: EASE_OUT,
       fill: 'forwards',
     });
@@ -151,17 +174,15 @@ function showIndicator(style: HoldStyle, el: Element, x: number, y: number, dura
   if (style === 'ring') drawRing(root, sheet, host, x, y, filling, appear);
   else if (style === 'fill') drawFill(root, sheet, el, filling, appear);
   else drawSpotlight(root, sheet, host, el, filling);
+  // The top layer, so no z-index or open <dialog> on the page can cover it.
+  host.popover = 'manual';
   document.documentElement.append(host);
-
-  const leave = () => {
-    const out = host.animate([{ opacity: getComputedStyle(host).opacity }, { opacity: 0 }], {
-      duration: 120,
-      easing: EASE_OUT,
-      fill: 'forwards',
-    });
-    out.finished.then(() => host.remove(), () => host.remove());
-  };
-  return { cancel: leave, complete: leave };
+  try {
+    host.showPopover();
+  } catch {
+    // No popover support: the fixed, max z-index host still shows.
+  }
+  return host;
 }
 
 type Appear = (keyframes: Keyframe[]) => Animation;
@@ -239,7 +260,7 @@ function drawRing(
     [
       { offset: 0, strokeDashoffset: RING_START, stroke: '#fff' },
       { offset: popAt, stroke: '#fff' },
-      { offset: 1, strokeDashoffset: 0, stroke: RING_DONE },
+      { offset: 1, strokeDashoffset: 0, stroke: ACCENT },
     ],
     filling,
   );
@@ -261,7 +282,7 @@ function drawFill(root: ShadowRoot, sheet: CSSStyleSheet, el: Element, filling: 
   addRules(sheet, `
     .line { position: absolute; border-radius: 4px; overflow: hidden; }
     .tint, .bar { position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); }
-    .tint { background: rgb(79 140 255 / 0.16); }
+    .tint { background: rgb(61 155 255 / 0.16); }
     .bar { inset: auto 0 0; height: 2px; background: ${ACCENT}; }
   `);
   for (const rect of rectsOf(el)) {

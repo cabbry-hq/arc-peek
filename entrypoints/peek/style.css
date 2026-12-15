@@ -32,12 +32,15 @@ iframe {
   position: absolute;
   inset: 0;
   width: 40%;
-  background: #4f8cff;
+  background: #3d9bff;
   animation: progress 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 
 .progress.done {
   opacity: 0;
+}
+.progress.done::after {
+  animation-play-state: paused;
 }
 
 @keyframes progress {

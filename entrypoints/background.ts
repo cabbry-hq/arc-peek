@@ -2,7 +2,7 @@ import type { Browser } from 'wxt/browser';
 import { storage } from '#imports';
 import type { ToBackground, ToContent } from '@/utils/messages';
 import { PEEK_PAGE_PATH } from '@/utils/messages';
-import { getSettings, migrateLegacySettings } from '@/utils/settings';
+import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 
 /**
  * Why sites "refused to connect" before 1.4: the old rule matched the exact
@@ -14,6 +14,13 @@ import { getSettings, migrateLegacySettings } from '@/utils/settings';
  * a tab, every sub-frame response in that tab has its anti-framing headers
  * removed, whatever URL it ends up on. The rule is removed when the peek
  * closes, the tab navigates, or the tab closes.
+ *
+ * Not narrowed to requests the peek starts (excludedInitiatorDomains with the
+ * host page's domain): that also covers its subdomains, so a GitHub page
+ * peeked from GitHub would refuse every link clicked inside it.
+ *
+ * Trade-off: DNR can remove a header but not edit it, so the previewed page
+ * loses its whole CSP, not just frame-ancestors, while it is in a peek.
  *
  * Whatever still fails (ad blockers, http-only sites, COEP, frame-busting
  * scripts) is detected below and handed to a popup window, so a peek never
@@ -35,20 +42,21 @@ const BLOCKED_ERRORS = new Set([
   'net::ERR_TOO_MANY_REDIRECTS',
 ]);
 
-const peekWindows = storage.defineItem<number[]>('session:peekWindows', { fallback: [] });
-
-// One key per tab / frame (not one shared list) so concurrent events can't
-// overwrite each other's writes.
+// One key per tab / frame / window (not one shared list) so concurrent events
+// can't overwrite each other's writes.
+/** The id of the peek open in this tab, while its header rule is installed. */
 const activeTabKey = (tabId: number) => `session:peek-tab:${tabId}` as const;
 /** Set once anything has committed inside the peek page in frame `peekFrameId`. */
 const committedKey = (tabId: number, peekFrameId: number) =>
   `session:peek-committed:${tabId}:${peekFrameId}` as const;
 /**
  * Which frames are our peek pages. webNavigation.getFrame() doesn't report
- * chrome-extension:// frames inside web pages, so record them as they commit.
+ * chrome-extension:// frames inside web pages, so record them as they load.
  */
 const peekFrameKey = (tabId: number, frameId: number) =>
   `session:peek-frame:${tabId}:${frameId}` as const;
+/** Fallback popup windows, so Escape can close them (and nothing else). */
+const peekWindowKey = (windowId: number) => `session:peek-window:${windowId}` as const;
 type PeekFrame = { id: string; url: string };
 
 export default defineBackground(() => {
@@ -62,12 +70,11 @@ export default defineBackground(() => {
     await browser.declarativeNetRequest.updateSessionRules({
       removeRuleIds: stale.map((rule) => rule.id),
     });
-    browser.contextMenus.removeAll(() => {
-      browser.contextMenus.create({
-        id: 'peek-link',
-        title: 'Peek link',
-        contexts: ['link', 'image'],
-      });
+    await browser.contextMenus.removeAll();
+    browser.contextMenus.create({
+      id: 'peek-link',
+      title: 'Peek link',
+      contexts: ['link', 'image'],
     });
   });
 
@@ -79,42 +86,58 @@ export default defineBackground(() => {
     return true; // keep the channel open for the async response
   });
 
-  browser.webNavigation.onCommitted.addListener(async (details) => {
-    // The page itself navigated away: its peeks are gone, so is the rule.
-    if (details.frameId === 0) return releaseTab(details.tabId);
-    if (!(await isActiveTab(details.tabId))) return;
-    const wrapper = parsePeekPage(details.url);
-    if (wrapper) {
-      await storage.setItem<PeekFrame>(peekFrameKey(details.tabId, details.frameId), wrapper);
-    } else if (await peekOwningFrame(details.tabId, details.parentFrameId)) {
-      await storage.setItem(committedKey(details.tabId, details.parentFrameId), true);
-    }
+  // Navigation events and peek messages for one tab run one at a time (see
+  // inTab), so a peek page is recorded before its frame's first error or
+  // commit is looked at, and a late release can't undo the next peek's prepare.
+  browser.webNavigation.onBeforeNavigate.addListener((details) => {
+    if (details.frameId === 0 || prerendering(details)) return;
+    void inTab(details.tabId, () => recordPeekPage(details.tabId, details.frameId, details.url));
   });
 
-  browser.webNavigation.onErrorOccurred.addListener(async (details) => {
+  browser.webNavigation.onCommitted.addListener((details) => {
+    if (prerendering(details)) return; // a speculative page, not this tab's
     const { tabId, frameId } = details;
-    if (frameId === 0 || !(await isActiveTab(tabId))) return;
-
-    // The peek page itself failed to load (e.g. the host page requires COEP).
-    const wrapper = parsePeekPage(details.url);
-    if (wrapper) return reportBlocked(tabId, wrapper.id, wrapper.url);
-
-    const peek = await peekOwningFrame(tabId, details.parentFrameId);
-    if (!peek) return;
-    if (!(await storage.getItem(committedKey(tabId, details.parentFrameId)))) {
-      // Nothing has shown yet: whatever the error, the peek would stay empty.
-      // Use the original link (it may be http:// that we tried over https://).
-      return reportBlocked(tabId, peek.id, peek.url);
-    }
-    // The user navigated inside a working peek and the next page refused.
-    if (BLOCKED_ERRORS.has(details.error)) await reportBlocked(tabId, peek.id, details.url);
+    void inTab(tabId, async () => {
+      // The page itself navigated away: its peeks are gone, so is the rule.
+      if (frameId === 0) return releaseTab(tabId);
+      if (await recordPeekPage(tabId, frameId, details.url)) return;
+      if (await peekOwningFrame(tabId, details.parentFrameId)) {
+        await storage.setItem(committedKey(tabId, details.parentFrameId), true);
+      }
+    });
   });
 
-  browser.tabs.onRemoved.addListener((tabId) => releaseTab(tabId));
-  browser.windows.onRemoved.addListener(async (windowId) => {
-    const ids = await peekWindows.getValue();
-    if (ids.includes(windowId)) await peekWindows.setValue(ids.filter((id) => id !== windowId));
+  browser.webNavigation.onErrorOccurred.addListener((details) => {
+    if (details.frameId === 0 || prerendering(details)) return;
+    const { tabId } = details;
+    void inTab(tabId, async () => {
+      const active = await activePeekId(tabId);
+      if (!active) return;
+
+      // The peek page itself failed to load (e.g. the host page requires COEP).
+      const wrapper = parsePeekPage(details.url);
+      if (wrapper) {
+        if (wrapper.id === active) await reportBlocked(tabId, wrapper.id, wrapper.url);
+        return;
+      }
+
+      const peek = await peekOwningFrame(tabId, details.parentFrameId);
+      if (!peek) return;
+      if (!(await storage.getItem(committedKey(tabId, details.parentFrameId)))) {
+        // A download (Content-Disposition: attachment) aborts the frame: the
+        // browser already has the file, and a window would download it again.
+        if (details.error === 'net::ERR_ABORTED') return;
+        // Nothing has shown yet: whatever the error, the peek would stay empty.
+        // Use the original link (it may be http:// that we tried over https://).
+        return reportBlocked(tabId, peek.id, peek.url);
+      }
+      // The user navigated inside a working peek and the next page refused.
+      if (BLOCKED_ERRORS.has(details.error)) await reportBlocked(tabId, peek.id, details.url);
+    });
   });
+
+  browser.tabs.onRemoved.addListener((tabId) => void inTab(tabId, () => releaseTab(tabId)));
+  browser.windows.onRemoved.addListener((windowId) => void storage.removeItem(peekWindowKey(windowId)));
 
   browser.commands.onCommand.addListener((command, tab) => {
     if (command === 'peek-hovered-link' && tab?.id != null) {
@@ -125,45 +148,59 @@ export default defineBackground(() => {
 
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     const url = info.linkUrl ?? info.srcUrl;
-    if (info.menuItemId !== 'peek-link' || !url || !isWebUrl(url) || tab?.id == null) return;
+    if (info.menuItemId !== 'peek-link' || !url || !isWebUrl(url)) return;
+    if (tab?.id == null || tab.id < 0) return; // TAB_ID_NONE: e.g. a devtools page
     const delivered = await sendToTab(tab.id, { type: 'peek:open', url });
     if (!delivered) await openPeekWindow(url, tab.windowId);
   });
 });
 
 async function handleMessage(message: ToBackground, sender: Browser.runtime.MessageSender) {
-  const tabId = sender.tab?.id;
+  const tabId = sender.tab?.id ?? -1;
+  const hasTab = tabId >= 0;
+  // Only our own content scripts and pages can message us (there is no
+  // externally_connectable), but only the top frame owns the tab's peek.
+  const fromTop = hasTab && sender.frameId === 0;
   switch (message.type) {
+    case 'settings:update':
+      // The worker is the one writer, so two settings pages can't lose edits.
+      return writeSettings(message.patch);
     case 'peek:prepare':
-      if (tabId != null) await allowFramingInTab(tabId);
-      return true;
+      if (!fromTop) return false;
+      return inTab(tabId, () => allowFramingInTab(tabId, message.peekId));
     case 'peek:release':
-      if (tabId != null) await releaseTab(tabId);
-      return true;
+      if (!fromTop) return false;
+      return inTab(tabId, async () => {
+        // Only the peek that installed the rule may remove it.
+        if ((await activePeekId(tabId)) === message.peekId) await releaseTab(tabId);
+        return true;
+      });
     case 'peek:relay-open':
-      if (tabId == null || !isWebUrl(message.url)) return false;
+      if (!hasTab || !isWebUrl(message.url)) return false;
       // No content script in the top frame (e.g. a restricted page): use a window.
       if (!(await sendToTab(tabId, { type: 'peek:open', url: message.url, instant: message.instant }))) {
         await openPeekWindow(message.url, sender.tab?.windowId);
       }
       return true;
     case 'peek:escape':
-      if (tabId == null) return false;
+      if (!(await activePeekId(tabId))) return false;
       return sendToTab(tabId, { type: 'peek:close-top' });
     case 'peek:upgrade-timeout': {
       // The peek page timed this itself: an http-only site can hang on the
-      // https attempt instead of failing. (Arming a timer on onBeforeNavigate
-      // raced with recording the peek page on onCommitted.)
-      if (tabId == null || sender.frameId == null || !sender.url) return false;
-      const peek = parsePeekPage(sender.url);
-      if (!peek || !(await isActiveTab(tabId))) return false;
-      if (await storage.getItem(committedKey(tabId, sender.frameId))) return false;
-      await reportBlocked(tabId, peek.id, peek.url);
-      return true;
+      // https attempt instead of failing.
+      const frameId = sender.frameId;
+      const peek = sender.url ? parsePeekPage(sender.url) : null;
+      if (!hasTab || frameId == null || !peek) return false;
+      return inTab(tabId, async () => {
+        if ((await activePeekId(tabId)) !== peek.id) return false;
+        if (await storage.getItem(committedKey(tabId, frameId))) return false;
+        await reportBlocked(tabId, peek.id, peek.url);
+        return true;
+      });
     }
     case 'peek:frame-blank': {
       // A frame-busting page hid itself. Find which peek the sender belongs to.
-      if (tabId == null || sender.frameId == null || !sender.url) return false;
+      if (!hasTab || sender.frameId == null || !sender.url || !isWebUrl(sender.url)) return false;
       const frame = await browser.webNavigation
         .getFrame({ tabId, frameId: sender.frameId })
         .catch(() => null);
@@ -176,41 +213,75 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       await openPeekWindow(message.url, sender.tab?.windowId);
       return true;
     case 'peek:window-escape': {
+      // True if this was a fallback window (now closing); false tells the page
+      // to stop asking.
       const windowId = sender.tab?.windowId;
-      if (windowId != null && (await peekWindows.getValue()).includes(windowId)) {
-        await browser.windows.remove(windowId);
-      }
+      if (!fromTop || windowId == null || !(await storage.getItem(peekWindowKey(windowId)))) return false;
+      await browser.windows.remove(windowId);
       return true;
     }
   }
 }
 
-/** Session rule ids are per extension, and tab ids are unique per session. */
-const ruleIdForTab = (tabId: number) => tabId;
-
-async function allowFramingInTab(tabId: number) {
-  const id = ruleIdForTab(tabId);
-  await browser.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [id],
-    addRules: [
-      {
-        id,
-        priority: 1,
-        action: {
-          type: 'modifyHeaders',
-          responseHeaders: STRIPPED_RESPONSE_HEADERS.map((header) => ({
-            header,
-            operation: 'remove',
-          })),
-          // Facebook (and others) refuse on the server when a page is requested
-          // as an iframe. Ask the same way a tab would.
-          requestHeaders: [{ header: 'sec-fetch-dest', operation: 'set', value: 'document' }],
-        },
-        condition: { tabIds: [tabId], resourceTypes: ['sub_frame'] },
-      },
-    ],
+/**
+ * Runs `task` after every earlier task for the same tab has settled. The
+ * queue lives in the worker's memory: a restart drops it, but a restart also
+ * means nothing was in flight.
+ */
+const tabQueues = new Map<number, Promise<unknown>>();
+function inTab<T>(tabId: number, task: () => Promise<T>): Promise<T> {
+  const run = (tabQueues.get(tabId) ?? Promise.resolve()).then(task);
+  const settled = run.catch(() => {});
+  tabQueues.set(tabId, settled);
+  void settled.then(() => {
+    if (tabQueues.get(tabId) === settled) tabQueues.delete(tabId);
   });
-  await storage.setItem(activeTabKey(tabId), true);
+  return run;
+}
+
+/** webNavigation also reports pages Chrome prerenders under the tab that may show them. */
+function prerendering(details: { documentLifecycle?: string }) {
+  return details.documentLifecycle === 'prerender';
+}
+
+/** Session rule ids are per extension and must be positive; a tab id fits. */
+function ruleIdForTab(tabId: number) {
+  return tabId;
+}
+
+/**
+ * Installs the tab's header rule for peek `peekId`. Resolves false if Chrome
+ * refused the rule: the peek then falls back instead of showing a dead frame.
+ */
+async function allowFramingInTab(tabId: number, peekId: string) {
+  const id = ruleIdForTab(tabId);
+  try {
+    await browser.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [id],
+      addRules: [
+        {
+          id,
+          priority: 1,
+          action: {
+            type: 'modifyHeaders',
+            responseHeaders: STRIPPED_RESPONSE_HEADERS.map((header) => ({
+              header,
+              operation: 'remove',
+            })),
+            // Facebook (and others) refuse on the server when a page is requested
+            // as an iframe. Ask the same way a tab would.
+            requestHeaders: [{ header: 'sec-fetch-dest', operation: 'set', value: 'document' }],
+          },
+          condition: { tabIds: [tabId], resourceTypes: ['sub_frame'] },
+        },
+      ],
+    });
+  } catch (error) {
+    console.error('[Arc Peek] could not install the header rule', error);
+    return false;
+  }
+  await storage.setItem(activeTabKey(tabId), peekId);
+  return true;
 }
 
 async function releaseTab(tabId: number) {
@@ -223,8 +294,22 @@ async function releaseTab(tabId: number) {
   await browser.storage.session.remove([...keys, `peek-tab:${tabId}`]);
 }
 
-async function isActiveTab(tabId: number) {
-  return tabId >= 0 && (await storage.getItem<boolean>(activeTabKey(tabId))) === true;
+/** The peek open in this tab, or null. */
+async function activePeekId(tabId: number) {
+  if (tabId < 0) return null;
+  const id = await storage.getItem(activeTabKey(tabId));
+  return typeof id === 'string' ? id : null;
+}
+
+/**
+ * If `url` is the peek page of the tab's open peek, remember which frame it
+ * is in. A peek page that some other page embeds is not recorded.
+ */
+async function recordPeekPage(tabId: number, frameId: number, url: string) {
+  const wrapper = parsePeekPage(url);
+  if (!wrapper || wrapper.id !== (await activePeekId(tabId))) return false;
+  await storage.setItem<PeekFrame>(peekFrameKey(tabId, frameId), wrapper);
+  return true;
 }
 
 /** If `frameId` is one of our peek pages, which peek is it? */
@@ -256,7 +341,7 @@ function parsePeekPage(frameUrl: string): PeekFrame | null {
   const params = new URL(frameUrl).searchParams;
   const id = params.get('id');
   const url = params.get('u');
-  return id && url ? { id, url } : null;
+  return id && url && isWebUrl(url) ? { id, url } : null;
 }
 
 function isWebUrl(url: string) {
@@ -290,7 +375,5 @@ async function openPeekWindow(url: string, parentWindowId?: number) {
   const created = await browser.windows
     .create({ ...options, ...bounds })
     .catch(() => browser.windows.create(options));
-  if (created?.id != null) {
-    await peekWindows.setValue([...(await peekWindows.getValue()), created.id]);
-  }
+  if (created?.id != null) await storage.setItem(peekWindowKey(created.id), true);
 }

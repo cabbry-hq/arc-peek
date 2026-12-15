@@ -54,5 +54,21 @@ export async function serviceWorker(ctx) {
  * goes to a frame that no longer exists and Playwright waits forever for it to
  * be acknowledged. The page itself is fine; don't wait more than a moment.
  */
+/**
+ * Logs a PASS or FAIL line; any FAIL makes the script exit non-zero, so a
+ * broken run can't pass for a good one.
+ */
+export function check(label, ok, ...detail) {
+  console.log(ok ? 'PASS' : 'FAIL', label, ...detail);
+  if (!ok) process.exitCode = 1;
+  return ok;
+}
+
+/**
+ * Open peeks. The shadow root is closed, so count hosts: a peek's host is
+ * removed the moment it closes.
+ */
+export const OPEN_PEEKS = `document.querySelectorAll('arc-peek-view').length`;
+
 export const pressEscape = (page) =>
   Promise.race([page.keyboard.press('Escape').catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);

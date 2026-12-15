@@ -58,6 +58,11 @@ dialog.peek[data-settled][data-backdrop='dim']::backdrop {
 dialog.peek[data-settled][data-backdrop='none']::backdrop {
   backdrop-filter: none;
 }
+@media (prefers-reduced-motion: reduce) {
+  dialog.peek[data-settled]::backdrop {
+    transition: none;
+  }
+}
 .stage {
   position: absolute;
   inset: 0;
@@ -104,6 +109,9 @@ dialog.peek[data-settled][data-backdrop='none']::backdrop {
   border: 0;
   background: transparent;
 }
+.frame[hidden] {
+  display: none;
+}
 
 /* While resizing, the iframe would swallow pointer events. */
 dialog.resizing .frame {
@@ -125,6 +133,10 @@ dialog.resizing {
   bottom: var(--radius);
   width: 12px;
   cursor: ew-resize;
+}
+/* Narrower on the right, so the strip doesn't reach the action buttons. */
+.handle-right {
+  width: 9px;
 }
 .handle-left {
   left: -6px;
@@ -171,8 +183,8 @@ button.icon {
     rgb(50 50 93 / 0.25) 0 6px 12px -2px,
     rgb(0 0 0 / 0.3) 0 3px 7px -3px;
   transition:
-    background-color 150ms ease,
-    transform 150ms ease;
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 button.icon svg {
   width: 20px;
@@ -188,7 +200,7 @@ button.icon:active {
   }
 }
 button:focus-visible {
-  outline: 2px solid #4f8cff;
+  outline: 2px solid #3d9bff;
   outline-offset: 2px;
 }
 

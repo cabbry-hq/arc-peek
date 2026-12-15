@@ -15,6 +15,7 @@ if (url && /^https?:\/\//i.test(url)) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.title = new URL(url).host;
   // This page is a secure context, so an http:// frame would be blocked as mixed
   // content. Try https; if the site has none, the background sees the network
   // error and falls back to a window with the original http:// URL.
@@ -28,9 +29,12 @@ if (url && /^https?:\/\//i.test(url)) {
     once: true,
   });
   document.body.append(frame);
-  // Hand keyboard focus to the previewed page once it exists. Until then focus
-  // stays here, where the Escape handler below can hear it.
-  frame.addEventListener('load', () => frame.focus(), { once: true });
+  // Hand keyboard focus to the previewed page once it exists, unless the user
+  // has moved it. Until then focus stays here, where the Escape handler below
+  // can hear it.
+  frame.addEventListener('load', () => {
+    if (document.hasFocus() && document.activeElement === document.body) frame.focus();
+  }, { once: true });
 }
 
 // Focus is here before the previewed page loads, or if it has no content script.

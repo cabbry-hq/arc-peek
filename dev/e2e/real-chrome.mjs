@@ -43,7 +43,7 @@ const pressEscape = async (target) => {
 };
 
 const openPeeks = (target) =>
-  evaluate(target, `[...document.querySelectorAll('arc-peek-view')].filter((h) => h.shadowRoot?.querySelector('dialog')?.open).length`);
+  evaluate(target, `document.querySelectorAll('arc-peek-view').length`);
 
 async function waitFor(fn, limit, step = 100) {
   const start = Date.now();
@@ -89,6 +89,22 @@ async function hasCaptcha(frame) {
 const pageTargets = async () =>
   new Set((await send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.targetId));
 
+/** New page targets showing `url`'s site: the fallback window, not a tab the user opened meanwhile. */
+async function fallbackWindows(before, url) {
+  const site = new URL(url).hostname.replace(/^www\./, '');
+  const infos = (await send('Target.getTargets')).targetInfos;
+  return infos
+    .filter((t) => t.type === 'page' && !before.has(t.targetId))
+    .filter((t) => {
+      try {
+        return new URL(t.url).hostname.replace(/^www\./, '').endsWith(site) || t.url === 'about:blank';
+      } catch {
+        return false;
+      }
+    })
+    .map((t) => t.targetId);
+}
+
 // ---------------------------------------------------------------------------
 
 const extDir = path.resolve(DEFAULT_EXT_DIR);
@@ -101,7 +117,9 @@ const { targetId: tab } = await send('Target.createTarget', {
   background: true,
 });
 await sleep(1000);
-// Known starting point: default settings (the dev extension's own storage).
+// Known starting point: default settings. This is the user's own profile, so
+// keep what they had and put it back at the end.
+const savedSettings = await evaluate(tab, `chrome.storage.sync.get('settings').then((s) => s.settings ?? null)`);
 await evaluate(tab, `chrome.storage.sync.remove('settings').then(() => true)`);
 fs.mkdirSync(SHOTS_DIR, { recursive: true });
 await cdp(['shot', tab, path.join(SHOTS_DIR, 'real-options.png')]).catch(() => {});
@@ -130,7 +148,7 @@ async function runTargets() {
       let windows = [];
       for (let waited = 0; waited < 20000; waited += 1000) {
         await sleep(1000);
-        windows = [...(await pageTargets())].filter((id) => !before.has(id));
+        windows = await fallbackWindows(before, url);
         frame = await peekedFrame(tab, extId);
         if (windows.length || frame?.url.startsWith('chrome-error://')) break;
         text = frame ? await frameText(frame) : null;
@@ -229,6 +247,10 @@ try {
   if (suite === 'targets' || suite === 'all') await runTargets();
   if (suite === 'hosts' || suite === 'all') await runHosts();
 } finally {
+  const restore = savedSettings
+    ? `chrome.storage.sync.set({ settings: ${JSON.stringify(savedSettings)} }).then(() => true)`
+    : `chrome.storage.sync.remove('settings').then(() => true)`;
+  await evaluate(tab, restore).catch((error) => console.error('could not restore settings:', error.message));
   await send('Target.closeTarget', { targetId: tab }).catch(() => {});
   fs.writeFileSync(path.join(SHOTS_DIR, `real-${suite}.json`), JSON.stringify(results, null, 2));
 }

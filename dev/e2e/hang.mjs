@@ -16,6 +16,6 @@ for (let i = 0; i < 60; i++) {
   const hit = await sw.evaluate(async () => (await chrome.windows.getAll()).some((w) => w.type === 'popup'));
   if (hit) { result = `popup window after ${Date.now() - t0}ms`; break; }
 }
-const open = await page.evaluate(() => [...document.querySelectorAll('arc-peek-view')].filter((h) => h.shadowRoot?.querySelector('dialog')?.open).length);
+const open = await page.evaluate(() => document.querySelectorAll('arc-peek-view').length);
 console.log(result, '| peeks open:', open);
 await ctx.close();

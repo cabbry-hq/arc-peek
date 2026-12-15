@@ -30,7 +30,10 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.925 0.005 214.3);
   --input: oklch(0.925 0.005 214.3);
-  --ring: oklch(0.723 0.014 214.4);
+  /* Opaque and blue, so a focus ring reads against white. */
+  --ring: oklch(0.55 0.2 262);
+  /* A switch or slider track that is off: visible on white without looking on. */
+  --control-off: oklch(0.85 0.008 250);
   --chart-1: oklch(0.809 0.105 251.813);
   --chart-2: oklch(0.623 0.214 259.815);
   --chart-3: oklch(0.546 0.245 262.881);
@@ -56,7 +59,7 @@
   --card-foreground: oklch(0.97 0.003 265);
   --popover: oklch(0.185 0.008 265);
   --popover-foreground: oklch(0.97 0.003 265);
-    --primary: oklch(0.56 0.19 256);
+  --primary: oklch(0.56 0.19 256);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.23 0.008 265);
   --secondary-foreground: oklch(0.97 0.003 265);
@@ -67,7 +70,8 @@
   --destructive: oklch(0.7 0.19 22);
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 13%);
-  --ring: oklch(0.64 0.19 256 / 60%);
+  --ring: oklch(0.72 0.15 256);
+  --control-off: oklch(1 0 0 / 22%);
   --chart-1: oklch(0.809 0.105 251.813);
   --chart-2: oklch(0.623 0.214 259.815);
   --chart-3: oklch(0.546 0.245 262.881);

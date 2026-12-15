@@ -1,4 +1,5 @@
 import { storage } from '#imports';
+import type { ToBackground } from './messages';
 
 export type OpenAnimation = 'slideIn' | 'growIn';
 export type ClickModifier = 'shift' | 'alt';
@@ -67,21 +68,46 @@ function normalize(stored: Partial<Settings> | null | undefined): Settings {
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     const value = stored?.[key];
     if (typeof value !== typeof DEFAULT_SETTINGS[key]) continue;
+    if (typeof value === 'number' && !Number.isFinite(value)) continue;
     const allowed = CHOICES[key] as readonly unknown[] | undefined;
     if (allowed && !allowed.includes(value)) continue;
     (settings as Record<string, unknown>)[key] = value;
   }
+  // Sync storage can be written by any of the user's devices (or an older
+  // version): keep numbers inside what the settings page offers.
+  settings.width = clamp(settings.width, SIZE_LIMITS);
+  settings.height = clamp(settings.height, SIZE_LIMITS);
+  settings.holdDuration = clamp(settings.holdDuration, HOLD_LIMITS);
   return settings;
+}
+
+function clamp(value: number, { min, max }: { min: number; max: number }) {
+  return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 export async function getSettings(): Promise<Settings> {
   return normalize(await settingsItem.getValue());
 }
 
+/**
+ * Save a change from an extension page. The background applies it
+ * (writeSettings), so two open settings pages can't overwrite each other.
+ */
 export async function updateSettings(patch: Partial<Settings>): Promise<Settings> {
-  const next = { ...(await getSettings()), ...patch };
-  await settingsItem.setValue(next);
-  return next;
+  return browser.runtime.sendMessage({ type: 'settings:update', patch } satisfies ToBackground);
+}
+
+let writes: Promise<unknown> = Promise.resolve();
+
+/** Read-modify-write, one at a time. Only the background calls this. */
+export function writeSettings(patch: Partial<Settings>): Promise<Settings> {
+  const run = writes.then(async () => {
+    const next = normalize({ ...(await getSettings()), ...patch });
+    await settingsItem.setValue(next);
+    return next;
+  });
+  writes = run.catch(() => {});
+  return run;
 }
 
 export function watchSettings(cb: (settings: Settings) => void) {
@@ -107,6 +133,6 @@ export async function migrateLegacySettings() {
   if (typeof legacy.enableShiftClick === 'boolean') patch.modifierClick = legacy.enableShiftClick;
   if (legacy.animationOption === 'growIn') patch.animation = 'growIn';
 
-  await updateSettings(patch);
+  await writeSettings(patch);
   await browser.storage.sync.remove(['enableDrag', 'enableShiftClick', 'animationOption']);
 }

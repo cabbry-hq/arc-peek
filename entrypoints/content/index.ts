@@ -26,10 +26,12 @@ export default defineContentScript({
     void getSettings().then((value) => (settings = value));
 
     const peeks = isTop ? createPeekStack(ctx, () => settings) : null;
-    watchSettings((value) => {
-      settings = value;
-      peeks?.applySettings(value);
-    });
+    ctx.onInvalidated(
+      watchSettings((value) => {
+        settings = value;
+        peeks?.applySettings(value);
+      }),
+    );
 
     /**
      * Open from this frame: directly in the top frame, relayed from sub-frames.
@@ -97,14 +99,26 @@ export default defineContentScript({
     // ---- Escape ---------------------------------------------------------
     // Escape always closes the peek, even when the site also handles Escape:
     // many sites call preventDefault on every Escape, which made it unreliable.
+    /** Cleared once the background says this tab isn't a fallback peek window. */
+    let mayBePeekWindow = isTop;
+    let escapeUpAfterClose = 0;
     ctx.addEventListener(window, 'keydown', (event) => {
       if (!event.isTrusted || event.key !== 'Escape' || event.isComposing) return;
       if (insidePeek) {
         void sendToBackground({ type: 'peek:escape' });
-      } else if (peeks?.count() === 0) {
-        // Top frame with nothing open: if this tab is a fallback peek window,
-        // the background closes it; otherwise it ignores the message.
-        void sendToBackground({ type: 'peek:window-escape' });
+      } else if (peeks && peeks.count() > 0) {
+        // Ours, not the page's: the page behind shouldn't also close a menu.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void peeks.closeTop();
+        escapeUpAfterClose = Date.now();
+      } else if (mayBePeekWindow) {
+        // The background closes this window if it is a fallback peek. Asked
+        // once per page: a "no" holds for the page's lifetime.
+        void sendToBackground<boolean>({ type: 'peek:window-escape' }).then(
+          (closed) => (mayBePeekWindow = closed),
+          () => {},
+        );
       }
     }, { capture: true });
 
@@ -120,7 +134,6 @@ export default defineContentScript({
       });
     }
 
-    let escapeUpAfterClose = 0;
     ctx.addEventListener(window, 'keyup', (event) => {
       if (event.key !== 'Escape' || Date.now() - escapeUpAfterClose > 1000) return;
       escapeUpAfterClose = 0;
@@ -129,7 +142,7 @@ export default defineContentScript({
     }, { capture: true });
 
     // ---- Messages from the background -----------------------------------
-    browser.runtime.onMessage.addListener((message: ToContent) => {
+    const onMessage = (message: ToContent) => {
       if (!ctx.isValid) return;
       switch (message.type) {
         case 'peek:hovered':
@@ -149,7 +162,9 @@ export default defineContentScript({
           void peeks?.handleBlocked(message.peekId, message.url);
           break;
       }
-    });
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(onMessage));
   },
 });
 
@@ -177,11 +192,12 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   const onClosed = (view: PeekView) => {
     const index = stack.indexOf(view);
     if (index !== -1) stack.splice(index, 1);
+    // The background drops the header rule only if this peek installed it.
+    void sendToBackground({ type: 'peek:release', peekId: view.id }).catch(() => {});
     if (stack.length === 0) {
       observer.disconnect();
       scrollLock?.();
       scrollLock = null;
-      void sendToBackground({ type: 'peek:release' }).catch(() => {});
     }
   };
 
@@ -205,13 +221,20 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   // only when the user asked for it (a click on a target=_top link still works).
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
   navigation?.addEventListener('navigate', (event) => {
-    const nav = event as Event & { userInitiated: boolean; hashChange: boolean; navigationType: string };
+    const nav = event as Event & {
+      userInitiated: boolean;
+      hashChange: boolean;
+      navigationType: string;
+      destination: { sameDocument: boolean };
+    };
     if (stack.length === 0 || !nav.cancelable || nav.userInitiated) return;
-    if (nav.hashChange || nav.navigationType === 'traverse' || nav.navigationType === 'reload') return;
+    // pushState / replaceState (SPA routers) don't leave the page.
+    if (nav.hashChange || nav.destination.sameDocument) return;
+    if (nav.navigationType === 'traverse' || nav.navigationType === 'reload') return;
     nav.preventDefault();
   }, { signal: ctx.signal });
 
-  return {
+  const stackApi = {
     count: () => stack.length,
 
     async open(url: string, originRect: DOMRect | null, { instant = false } = {}) {
@@ -221,7 +244,8 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       if (!settings || stack.length > 0) return;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
       scrollLock ??= lockScroll();
-      const view = new PeekView({ ctx, url, originRect, instant, settings, onClosed });
+      const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
+      const view = new PeekView({ ctx, url, originRect, instant, settings, onClosed, onRefused });
       stack.push(view); // before mounting, so a quick second trigger is ignored
       try {
         await view.mount();
@@ -253,6 +277,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       for (const view of stack) view.applySettings(settings);
     },
   };
+  return stackApi;
 }
 
 /**
@@ -269,13 +294,20 @@ function lockScroll() {
   const body = document.body as HTMLElement | null;
   const bodyScrolls = !!body && /auto|scroll/.test(getComputedStyle(body).overflowY);
   const targets = bodyScrolls ? [root, body] : [root];
-  const previous = targets.map((el) => el.style.getPropertyValue('overflow'));
-  const previousGutter = root.style.getPropertyValue('scrollbar-gutter');
+  // Save the longhands with their priority: a page that set overflow-x alone,
+  // or with !important, gets exactly that back.
+  const props = ['overflow-x', 'overflow-y'];
+  const saved = targets.map((el) =>
+    props.map((prop) => [prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)] as const),
+  );
+  const gutter = [root.style.getPropertyValue('scrollbar-gutter'), root.style.getPropertyPriority('scrollbar-gutter')] as const;
   const hasScrollbar = innerWidth - root.clientWidth > 0;
   if (hasScrollbar) root.style.setProperty('scrollbar-gutter', 'stable', 'important');
   for (const el of targets) el.style.setProperty('overflow', 'hidden', 'important');
   return () => {
-    targets.forEach((el, i) => el.style.setProperty('overflow', previous[i] ?? ''));
-    if (hasScrollbar) root.style.setProperty('scrollbar-gutter', previousGutter);
+    targets.forEach((el, i) => {
+      for (const [prop, value, priority] of saved[i]!) el.style.setProperty(prop, value, priority);
+    });
+    if (hasScrollbar) root.style.setProperty('scrollbar-gutter', gutter[0], gutter[1]);
   };
 }

@@ -14,7 +14,7 @@ async function run(target) {
   await page.evaluate((href) => { const a = document.createElement('a'); a.id = 'p'; a.href = href; a.textContent = 'PEEK'; a.style.cssText = 'position:fixed;top:100px;left:100px;z-index:2147483647;font-size:40px;background:#ff0'; document.body.append(a); }, target);
   await page.click('#p', { modifiers: ['Shift'] });
   await page.waitForTimeout(2500);
-  return { url: page.url(), peeks: await page.evaluate(() => [...document.querySelectorAll('arc-peek-view')].filter((h) => h.shadowRoot?.querySelector('dialog')?.open).length).catch(() => 'navigated') };
+  return { url: page.url(), peeks: await page.evaluate(() => document.querySelectorAll('arc-peek-view').length).catch(() => 'navigated') };
 }
 console.log('frame-buster   :', JSON.stringify(await run('https://example.com/bust')));
 // A user click on a target=_top link inside the peek should still work.

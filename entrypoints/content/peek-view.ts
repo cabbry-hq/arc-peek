@@ -36,6 +36,8 @@ interface PeekViewOptions {
   instant?: boolean;
   settings: Settings;
   onClosed: (view: PeekView) => void;
+  /** The header rule couldn't be installed: the page would refuse to show. */
+  onRefused: (view: PeekView) => void;
 }
 
 export class PeekView {
@@ -50,6 +52,8 @@ export class PeekView {
   private settings: Settings;
   /** Set when the site refused; the buttons then open that page, not the original link. */
   private blockedUrl: string | null = null;
+  /** Ends the resize in progress, if any. */
+  private resizing: AbortController | null = null;
 
   constructor(private readonly options: PeekViewOptions) {
     this.url = options.url;
@@ -61,6 +65,9 @@ export class PeekView {
     const ui = await createShadowRootUi(ctx, {
       name: 'arc-peek-view',
       position: 'inline',
+      // Closed: the page's scripts can't reach in to click our buttons or read
+      // which URL is being previewed.
+      mode: 'closed',
       // <html> rather than <body>: some apps re-render <body> and would drop us.
       anchor: () => document.documentElement,
       append: 'last',
@@ -71,7 +78,7 @@ export class PeekView {
           <dialog class="peek" aria-label="Peek">
             <div class="stage">
               <div class="panel">
-                <iframe class="frame" title="Peeked page"
+                <iframe class="frame"
                   allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
                 <div class="blocked" hidden>
                   <p class="blocked-title">This site can't be shown in a peek.</p>
@@ -103,10 +110,12 @@ export class PeekView {
     this.dialog = root.querySelector('dialog')!;
     this.stage = root.querySelector('.stage')!;
     this.frame = root.querySelector('.frame')!;
+    this.frame.title = `Peek: ${new URL(this.url).host}`;
     this.applySettings(this.settings);
     this.bindEvents();
 
     this.dialog.showModal();
+    const firstFocus = ui.shadow.activeElement;
     // The page starts loading once the sheet has landed, not during the
     // slide: a same-site page loads in this tab's own renderer, and its
     // parsing and scripts dropped the slide to 10-20 fps. The header rule
@@ -119,15 +128,22 @@ export class PeekView {
     };
     const moving = !this.options.instant && !reducedMotion();
     setTimeout(settle, moving ? Math.round(OPEN_MS * BLUR_AT) : 0);
-    await Promise.all([
+    const [, ready] = await Promise.all([
       this.animateIn().then(settle),
-      sendToBackground({ type: 'peek:prepare' }).catch(() => {}),
+      sendToBackground<boolean>({ type: 'peek:prepare', peekId: this.id }).catch(() => false),
     ]);
+    this.stage.style.willChange = 'auto'; // landed: free the compositor layer
     if (this.closing) return;
+    if (!ready) {
+      this.options.onRefused(this);
+      return;
+    }
     // The peek page paints its own surface from here on; see .panel[data-loaded].
     this.frame.addEventListener('load', () => this.frame.parentElement!.setAttribute('data-loaded', ''), { once: true });
     this.frame.src = peekPageUrl(this.url, this.id);
-    this.frame.focus();
+    // Hand focus to the page unless the user has already moved it (Tab).
+    const focused = ui.shadow.activeElement;
+    if (!focused || focused === firstFocus) this.frame.focus();
   }
 
   applySettings(settings: Settings) {
@@ -150,6 +166,7 @@ export class PeekView {
     blocked.querySelector('.blocked-host')!.textContent = new URL(url).host;
     blocked.hidden = false;
     this.frame.hidden = true;
+    blocked.querySelector('button')?.focus();
   }
 
   /**
@@ -162,6 +179,7 @@ export class PeekView {
   }
 
   private async runClose() {
+    this.resizing?.abort();
     if (this.ui && this.dialog.open) this.dialog.close();
     this.ui?.remove();
     this.options.onClosed(this);
@@ -170,7 +188,10 @@ export class PeekView {
   private bindEvents() {
     const { dialog } = this;
 
+    // isTrusted: only the user's own clicks act (the page can't reach into a
+    // closed shadow root, but it can still dispatch events on our host).
     dialog.addEventListener('click', (event) => {
+      if (!event.isTrusted) return;
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
       if (action === 'close') void this.close();
       const target = this.blockedUrl ?? this.url;
@@ -188,10 +209,10 @@ export class PeekView {
     // start there too, so ending a resize drag outside the panel doesn't.
     let pressedOutside = false;
     dialog.addEventListener('pointerdown', (event) => {
-      pressedOutside = event.target === dialog;
+      pressedOutside = event.isTrusted && event.target === dialog;
     });
     dialog.addEventListener('click', (event) => {
-      if (event.target === dialog && pressedOutside) void this.close();
+      if (event.isTrusted && event.target === dialog && pressedOutside) void this.close();
     });
 
     // Escape while focus is on the host page side. (When focus is inside the
@@ -213,11 +234,14 @@ export class PeekView {
    * changes by twice the pointer movement.
    */
   private startResize(event: PointerEvent, edge: string) {
-    if (event.button !== 0) return;
+    if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
     this.dialog.classList.add('resizing');
+    this.resizing?.abort();
+    const resizing = (this.resizing = new AbortController());
+    const { signal } = resizing;
 
     const start = { x: event.clientX, y: event.clientY, rect: this.stage.getBoundingClientRect() };
     const vw = innerWidth;
@@ -241,15 +265,17 @@ export class PeekView {
     };
 
     const onUp = () => {
-      handle.removeEventListener('pointermove', onMove);
+      resizing.abort(); // removes all three listeners
       this.dialog.classList.remove('resizing');
+      const size = { width: Math.round(width), height: Math.round(height) };
+      if (size.width === this.settings.width && size.height === this.settings.height) return;
       // Remember the size for every future peek (and other open ones).
-      void updateSettings({ width: Math.round(width), height: Math.round(height) });
+      void updateSettings(size).catch(() => {});
     };
 
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp, { once: true });
-    handle.addEventListener('pointercancel', onUp, { once: true });
+    handle.addEventListener('pointermove', onMove, { signal });
+    handle.addEventListener('pointerup', onUp, { signal });
+    handle.addEventListener('pointercancel', onUp, { signal });
   }
 
   /** Resolves when the sheet has landed (or at once, when there's nothing to wait for). */

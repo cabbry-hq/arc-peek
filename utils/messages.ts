@@ -1,9 +1,14 @@
-/** Messages sent from content scripts and the peek page to the background. */
+import type { Settings } from './settings';
+
+/** Messages sent from content scripts and extension pages to the background. */
 export type ToBackground =
-  /** A peek is about to load: let frames in this tab ignore anti-framing headers. */
-  | { type: 'peek:prepare' }
-  /** Every peek in this tab has closed. */
-  | { type: 'peek:release' }
+  /**
+   * Peek `peekId` is about to load: let frames in this tab ignore anti-framing
+   * headers. Resolves false if that failed.
+   */
+  | { type: 'peek:prepare'; peekId: string }
+  /** Peek `peekId` has closed. */
+  | { type: 'peek:release'; peekId: string }
   /** A link was triggered in a sub-frame; open it from the tab's top frame. */
   /** `instant`: opened from the keyboard, so it appears without animating. */
   | { type: 'peek:relay-open'; url: string; instant?: boolean }
@@ -15,8 +20,13 @@ export type ToBackground =
   | { type: 'peek:frame-blank' }
   /** Open the URL in a small popup window instead of an in-page peek. */
   | { type: 'peek:open-window'; url: string }
-  /** Escape in a fallback peek window: close that window. */
-  | { type: 'peek:window-escape' };
+  /**
+   * Escape in a top frame with no peek open: if this is a fallback peek
+   * window, close it. Resolves false when it isn't one.
+   */
+  | { type: 'peek:window-escape' }
+  /** Save a settings change. The background is the only writer. */
+  | { type: 'settings:update'; patch: Partial<Settings> };
 
 /** Messages the background sends to a tab's content scripts. */
 export type ToContent =
