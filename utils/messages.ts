@@ -25,6 +25,11 @@ export type ToBackground =
    * window, close it. Resolves false when it isn't one.
    */
   | { type: 'peek:window-escape' }
+  /**
+   * How deep inside a peek the sender's frame is (0: the page the peek shows),
+   * or null. Firefox only: Chrome reads it from location.ancestorOrigins.
+   */
+  | { type: 'peek:depth' }
   /** From a page shown in a peek: the colour it paints, for the next peek of its site to start on. */
   | { type: 'peek:surface'; color: string }
   /** Save a settings change. The background is the only writer. */

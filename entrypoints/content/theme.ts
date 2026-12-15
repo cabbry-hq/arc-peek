@@ -62,12 +62,16 @@ export function reportPageSurface(ctx: ContentScriptContext) {
   // seconds to get there, and a quick peek closes first. Rendering waits for
   // the stylesheets in <head>, so a frame callback after the DOM is parsed
   // sees them applied (a timer could still find the page unstyled).
-  ctx.addEventListener(document, 'DOMContentLoaded', () => ctx.requestAnimationFrame(() => {
+  const report = () => ctx.requestAnimationFrame(() => {
     const viewport = new DOMRect(0, 0, innerWidth, innerHeight);
     // Just inside the edges, where a page shows its background, not its content.
     const color = mostCommon(ring(viewport, -8).map(([x, y]) => colorAt(x, y)));
     void sendToBackground({ type: 'peek:surface', color: `rgb(${color.join(' ')})` }).catch(() => {});
-  }));
+  });
+  // In Firefox the frame learns it is in a peek from the background, which
+  // can be after the DOM is parsed.
+  if (document.readyState === 'loading') ctx.addEventListener(document, 'DOMContentLoaded', report);
+  else report();
 }
 
 function schemeFor(page: Rgb): Scheme {

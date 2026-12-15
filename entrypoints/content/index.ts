@@ -19,10 +19,13 @@ export default defineContentScript({
 
   async main(ctx) {
     const isTop = window === window.top;
-    const peekOrigin = new URL(browser.runtime.getURL('/')).origin;
-    const ancestors = Array.from(location.ancestorOrigins ?? []);
-    /** This frame is (inside) a page shown in a peek. */
-    const insidePeek = ancestors.includes(peekOrigin);
+    /** This frame is (inside) a page shown in a peek. Known shortly after start. */
+    let insidePeek = false;
+    void peekDepth(isTop).then((depth) => {
+      if (depth == null || !ctx.isValid) return;
+      insidePeek = true;
+      if (depth === 0) watchPeekedPage(ctx);
+    });
     let settings: Settings | null = null;
     void getSettings().then((value) => (settings = value));
 
@@ -46,11 +49,11 @@ export default defineContentScript({
 
     // No peeks from inside a peek: links there behave like ordinary links
     // (a click navigates within the peek), so none of the triggers below apply.
-    const triggersOn = !insidePeek;
+    const triggersOn = () => !insidePeek;
 
     // ---- Trigger: modifier + click --------------------------------------
     const modifierHeld = (e: MouseEvent) => {
-      if (!triggersOn || !settings?.modifierClick || e.ctrlKey || e.metaKey) return false;
+      if (!triggersOn() || !settings?.modifierClick || e.ctrlKey || e.metaKey) return false;
       return settings.clickModifier === 'alt' ? e.altKey && !e.shiftKey : e.shiftKey && !e.altKey;
     };
     // Capture phase on window: we run before the site's own handlers, so sites
@@ -74,7 +77,7 @@ export default defineContentScript({
 
     // ---- Trigger: click and hold a link or an image ----------------------
     watchHolds(ctx, {
-      duration: () => (triggersOn && settings?.holdToPeek ? settings.holdDuration : null),
+      duration: () => (triggersOn() && settings?.holdToPeek ? settings.holdDuration : null),
       style: () => settings?.holdStyle ?? 'fill',
       resolve: (event) => {
         const image = imageFromEvent(event);
@@ -89,7 +92,7 @@ export default defineContentScript({
     // ---- Trigger: keyboard shortcut on the hovered link -----------------
     let hovered: { url: string; el: Element } | null = null;
     ctx.addEventListener(window, 'pointerover', (event) => {
-      const url = triggersOn ? linkFromEvent(event) : null;
+      const url = triggersOn() ? linkFromEvent(event) : null;
       const el = url ? originElement(event) : null;
       hovered = url && el ? { url, el } : null;
     }, { capture: true, passive: true });
@@ -122,21 +125,6 @@ export default defineContentScript({
         );
       }
     }, { capture: true });
-
-    // ---- Frame-busting pages ----------------------------------------------
-    // Some sites keep <body> hidden unless they are the top window, so the
-    // header rule lets them load but they show nothing. Report it so the
-    // background can move the peek into a window.
-    if (ancestors[0] === peekOrigin) {
-      ctx.addEventListener(window, 'load', () => {
-        ctx.setTimeout(() => {
-          if (looksHidden()) void sendToBackground({ type: 'peek:frame-blank' });
-        }, 2500);
-      });
-    }
-
-    // The page shown in a peek tells the next peek of its site what to start on.
-    if (ancestors[0] === peekOrigin) reportPageSurface(ctx);
 
     ctx.addEventListener(window, 'keyup', (event) => {
       if (event.key !== 'Escape' || Date.now() - escapeUpAfterClose > 1000) return;
@@ -174,6 +162,37 @@ export default defineContentScript({
     ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(onMessage));
   },
 });
+
+/**
+ * How deep inside a peek this frame is: 0 for the page a peek shows, 1 for a
+ * frame in that page, and so on; null outside peeks. Chrome lists the frame's
+ * ancestors in location.ancestorOrigins. Firefox has no such list, so the
+ * background works it out from the tab's frame tree.
+ */
+async function peekDepth(isTop: boolean): Promise<number | null> {
+  if (isTop) return null;
+  const ancestors = location.ancestorOrigins;
+  if (!ancestors) return sendToBackground<number | null>({ type: 'peek:depth' }).catch(() => null);
+  const peekOrigin = new URL(browser.runtime.getURL('/')).origin;
+  const depth = Array.from(ancestors).indexOf(peekOrigin);
+  return depth === -1 ? null : depth;
+}
+
+/** For the page a peek shows (not the frames inside it). */
+function watchPeekedPage(ctx: ContentScriptContext) {
+  // ---- Frame-busting pages ----------------------------------------------
+  // Some sites keep <body> hidden unless they are the top window, so the
+  // header rule lets them load but they show nothing. Report it so the
+  // background can move the peek into a window.
+  const checkLater = () => ctx.setTimeout(() => {
+    if (looksHidden()) void sendToBackground({ type: 'peek:frame-blank' });
+  }, 2500);
+  if (document.readyState === 'complete') checkLater();
+  else ctx.addEventListener(window, 'load', checkLater);
+
+  // The page shown in a peek tells the next peek of its site what to start on.
+  reportPageSurface(ctx);
+}
 
 function looksHidden() {
   return [document.documentElement, document.body].some((el) => {

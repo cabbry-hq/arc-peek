@@ -43,6 +43,24 @@ const BLOCKED_ERRORS = new Set([
   'net::ERR_TOO_MANY_REDIRECTS',
 ]);
 
+/**
+ * Firefox reports errors as "Error code <nsresult>". The ones the peek logic
+ * tells apart, under Chrome's names.
+ */
+const FIREFOX_ERRORS: Record<string, string> = {
+  // NS_BINDING_ABORTED. Firefox also reports it for every cross-origin frame
+  // just before it moves the load to the site's own process, then commits.
+  'Error code 2152398850': 'net::ERR_ABORTED',
+  'Error code 2153381986': 'net::ERR_BLOCKED_BY_RESPONSE', // X-Frame-Options
+  'Error code 2153381984': 'net::ERR_BLOCKED_BY_CSP', // CSP frame-ancestors
+  'Error code 2152398879': 'net::ERR_TOO_MANY_REDIRECTS', // NS_ERROR_REDIRECT_LOOP
+};
+
+/** A navigation error under Chrome's name, whichever browser reported it. */
+function netError(error: string) {
+  return FIREFOX_ERRORS[error] ?? error;
+}
+
 // One key per tab / frame / window (not one shared list) so concurrent events
 // can't overwrite each other's writes.
 /** The id of the peek open in this tab, while its header rule is installed. */
@@ -121,14 +139,16 @@ export default defineBackground(() => {
   browser.webNavigation.onErrorOccurred.addListener((details) => {
     if (details.frameId === 0 || prerendering(details)) return;
     const { tabId } = details;
+    const error = netError(details.error);
     void inTab(tabId, async () => {
       const active = await activePeekId(tabId);
       if (!active) return;
 
       // The peek page itself failed to load (e.g. the host page requires COEP).
+      // Not an abort: Firefox aborts the peek page when a closing peek removes it.
       const wrapper = parsePeekPage(details.url);
       if (wrapper) {
-        if (wrapper.id === active) await reportBlocked(tabId, wrapper.id, wrapper.url);
+        if (wrapper.id === active && error !== 'net::ERR_ABORTED') await reportBlocked(tabId, wrapper.id, wrapper.url);
         return;
       }
 
@@ -142,7 +162,7 @@ export default defineBackground(() => {
         // An http:// link is tried over https first, and a hanging attempt can
         // end aborted too: leave those to the upgrade timer, which opens the
         // original link in a window.
-        if (details.error === 'net::ERR_ABORTED') {
+        if (error === 'net::ERR_ABORTED') {
           if (/^https:/i.test(peek.url)) {
             setTimeout(() => void inTab(tabId, () => dismissIfEmpty(tabId, details.parentFrameId, peek.id)), 1000);
           }
@@ -153,7 +173,7 @@ export default defineBackground(() => {
         return reportBlocked(tabId, peek.id, peek.url);
       }
       // The user navigated inside a working peek and the next page refused.
-      if (BLOCKED_ERRORS.has(details.error)) {
+      if (BLOCKED_ERRORS.has(error)) {
         await reportBlocked(tabId, peek.id, isWebUrl(details.url) ? details.url : peek.url);
       }
     });
@@ -230,6 +250,20 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       const peek = frame ? await peekOwningFrame(tabId, frame.parentFrameId) : null;
       if (peek) await reportBlocked(tabId, peek.id, sender.url);
       return true;
+    }
+    case 'peek:depth': {
+      // Firefox has no location.ancestorOrigins, so a frame asks here whether
+      // it is inside a peek: 0 for the page the peek shows, 1 for a frame in
+      // that page, and so on; null outside peeks.
+      if (!hasTab || sender.frameId == null) return null;
+      let frameId = sender.frameId;
+      for (let depth = 0; frameId > 0 && depth < 32; depth++) {
+        const frame = await browser.webNavigation.getFrame({ tabId, frameId }).catch(() => null);
+        if (!frame || frame.parentFrameId < 0) return null;
+        if (await peekOwningFrame(tabId, frame.parentFrameId)) return depth;
+        frameId = frame.parentFrameId;
+      }
+      return null;
     }
     case 'peek:open-window':
       if (!fromTop || !isWebUrl(message.url)) return false;
