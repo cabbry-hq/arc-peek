@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Geminids · Sky Atlas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face { font-family: 'Geist'; src: url('fonts/geist.woff2') format('woff2'); font-weight: 100 900; }
+:root { color-scheme: dark; --ink: #eef1f7; --muted: #98a2b8; --rule: #262d3d; --gold: #f2c46d; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #11151f; color: var(--ink); font: 16px/1.6 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.top { display: flex; align-items: center; gap: 12px; padding: 16px 36px; border-bottom: 1px solid var(--rule); font-weight: 650; }
+.top i { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff2cf, #f2c46d 45%, #a5762a); }
+.hero { height: 210px; position: relative; overflow: hidden; background: linear-gradient(180deg, #0a0e18, #1a2340); }
+.hero::before { content: ''; position: absolute; inset: 0; background-image:
+  radial-gradient(1px 1px at 10% 30%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 30% 70%, #fff 50%, transparent 51%),
+  radial-gradient(1.5px 1.5px at 55% 20%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 80% 55%, #fff 50%, transparent 51%),
+  radial-gradient(1px 1px at 92% 18%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 68% 82%, #fff 50%, transparent 51%); }
+.streak { position: absolute; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #fff); transform: rotate(-28deg); }
+.wrap { max-width: 860px; margin: 0 auto; padding: 34px 36px 80px; }
+h1 { margin: 0 0 4px; font-size: 42px; letter-spacing: -0.03em; line-height: 1.1; }
+.sub { margin: 0 0 26px; color: var(--muted); font-size: 17px; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0 0 28px; border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; background: var(--rule); }
+.facts div { padding: 14px 16px; background: #151a26; }
+.facts small { display: block; color: var(--muted); font-size: 12px; }
+.facts b { font-size: 17px; font-weight: 600; }
+p { margin: 0 0 16px; color: #cfd5e2; }
+h2 { margin: 30px 0 8px; font-size: 20px; }
+</style>
+</head>
+<body>
+<div class="top"><i></i>Sky Atlas</div>
+<div class="hero">
+  <span class="streak" style="left:18%;top:40%;width:160px"></span>
+  <span class="streak" style="left:52%;top:26%;width:220px"></span>
+  <span class="streak" style="left:70%;top:62%;width:120px"></span>
+</div>
+<div class="wrap">
+  <h1>Geminids</h1>
+  <p class="sub">The strongest meteor shower of the year, every December</p>
+  <div class="facts">
+    <div><small>Peak</small><b>13–14 Dec</b></div>
+    <div><small>Radiant</small><b>Gemini</b></div>
+    <div><small>Parent body</small><b>3200 Phaethon</b></div>
+    <div><small>Speed</small><b>35 km/s</b></div>
+  </div>
+  <p>The Geminids appear to come from a point in the constellation Gemini, near the bright star Castor. They are active through the first three weeks of December and peak around the night of 13 to 14 December.</p>
+  <p>Most meteor showers come from the dust of comets. The Geminids come from 3200 Phaethon, a small rocky body that behaves partly like an asteroid and partly like a comet.</p>
+  <h2>Watching</h2>
+  <p>The radiant rises in the early evening, so the Geminids are one of the few showers worth watching before midnight. Find a dark spot, lie back, and look about halfway up the sky rather than straight at Gemini.</p>
+</div>
+</body>
+</html>
