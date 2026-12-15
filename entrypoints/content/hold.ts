@@ -6,12 +6,12 @@ const MOVE_TOLERANCE = 6;
 /** The indicator stays hidden this long, so ordinary clicks never flash it. */
 const SHOW_DELAY = 120;
 
-const RING_SIZE = 34;
+const RING_SIZE = 24;
 /** Width of the arc and of the faint groove under it. */
-const RING_STROKE = 3;
+const RING_STROKE = 2;
 /** The dark see-through band behind the arc: what keeps it readable on any page. */
-const RING_BAND = 9;
-/** Band, groove and arc share one radius: 12.5px. */
+const RING_BAND = 6;
+/** Band, groove and arc share one radius: 9px. */
 const RADIUS = RING_SIZE / 2 - RING_BAND / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 /** The arc starts as a round-capped dot, not a browser-dependent nub. */
