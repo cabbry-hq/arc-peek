@@ -18,7 +18,6 @@ const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const OPEN_MS = 460;
 /** Fraction of the open after which the backdrop starts to blur. */
 const BLUR_AT = 0.55;
-/** "Grow" starts at half size at the link: big enough to read as the peek, no distortion. */
 /** "Grow" starts about as wide as the link, within these bounds of the sheet's size. */
 const GROW_SCALE_MIN = 0.06;
 const GROW_SCALE_MAX = 0.25;
@@ -69,17 +68,17 @@ export class PeekView {
       isolateEvents: true,
       onMount: (container) => {
         container.innerHTML = `
-          <dialog class="peek" aria-label="Link preview">
+          <dialog class="peek" aria-label="Peek">
             <div class="stage">
               <div class="panel">
-                <iframe class="frame" title="Link preview"
+                <iframe class="frame" title="Peeked page"
                   allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
                 <div class="blocked" hidden>
-                  <p class="blocked-title">This site can't be shown in a preview.</p>
+                  <p class="blocked-title">This site can't be shown in a peek.</p>
                   <p class="blocked-host"></p>
                   <div class="blocked-actions">
                     <button type="button" class="pill" data-action="window">Open in a window</button>
-                    <button type="button" class="pill" data-action="tab">Open in new tab</button>
+                    <button type="button" class="pill" data-action="tab">Open in a new tab</button>
                   </div>
                 </div>
               </div>
@@ -88,8 +87,8 @@ export class PeekView {
               <div class="handle handle-bottom" data-edge="bottom"></div>
               <div class="handle handle-corner" data-edge="corner"></div>
               <div class="actions">
-                <button type="button" class="icon" data-action="close" title="Close (Esc)" aria-label="Close preview">${ICONS.close}</button>
-                <button type="button" class="icon" data-action="tab" title="Open in new tab" aria-label="Open in new tab">${ICONS.newTab}</button>
+                <button type="button" class="icon" data-action="close" title="Close peek (Esc)" aria-label="Close peek">${ICONS.close}</button>
+                <button type="button" class="icon" data-action="tab" title="Open in a new tab" aria-label="Open in a new tab">${ICONS.newTab}</button>
                 <button type="button" class="icon" data-action="window" title="Open in a window" aria-label="Open in a window">${ICONS.window}</button>
               </div>
             </div>

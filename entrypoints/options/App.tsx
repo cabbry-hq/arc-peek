@@ -73,7 +73,7 @@ export default function App() {
           title="Open a peek"
           note={
             <>
-              You can also right-click a link and choose “Peek link”. <Kbd>Esc</Kbd> closes a peek.
+              Right-click a link and choose “Peek link”. <Kbd>Esc</Kbd> closes a peek.
             </>
           }
         >
@@ -91,9 +91,9 @@ export default function App() {
             disabled={!settings.holdToPeek}
             {...slide('holdDuration')}
           />
-          <Row label="Indicator" muted={!settings.holdToPeek}>
+          <Row label="Hold style" muted={!settings.holdToPeek}>
             <Segmented
-              label="Hold indicator"
+              label="Hold style"
               className={CONTROL}
               disabled={!settings.holdToPeek}
               value={settings.holdStyle}
@@ -109,7 +109,7 @@ export default function App() {
           <ShortcutRow />
         </Section>
 
-        <Section title="The peek" note="You can also drag the edges of a peek to resize it.">
+        <Section title="The peek" note="Drag the edges of a peek to resize it.">
           <div className="py-5">
             <PeekPreview settings={settings} />
           </div>
@@ -146,11 +146,11 @@ export default function App() {
           title="When a site can't be previewed"
           note={
             settings.blockedFallback === 'window'
-              ? 'It opens in a small window instead. Esc closes it.'
-              : 'The peek says so, with buttons to open the page in a window or a tab.'
+              ? 'Opens the page in a separate window. Esc closes it.'
+              : 'Shows a message in the peek with buttons to open the page in a window or a new tab.'
           }
         >
-          <Row label="Instead">
+          <Row label="Action">
             <Segmented
               label="When a site can't be previewed"
               className={CONTROL}
@@ -325,7 +325,7 @@ function ShortcutRow() {
   return (
     <Row label="Keyboard shortcut" hint="Peeks the link under the pointer">
       {shortcut === null ? null : shortcut ? (
-        <Button variant="ghost" size="sm" className="-mr-1.5 px-1.5" onClick={edit} aria-label={`Shortcut ${shortcut}. Change it`}>
+        <Button variant="ghost" size="sm" className="-mr-1.5 px-1.5" onClick={edit} aria-label={`Change shortcut (${shortcut})`}>
           <KbdGroup>
             {keysOf(shortcut).map((key, i) => (
               <Kbd key={i}>{key}</Kbd>
@@ -358,9 +358,9 @@ function SiteAccess() {
     <div role="alert" className="mb-6 flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-[13.5px] leading-[1.55]">
       <IconAlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" stroke={1.75} />
       <div className="flex flex-col items-start gap-2">
-        <p>Site access is limited, so most sites will open in a window instead of a peek.</p>
+        <p>Site access is limited, so most links can't open in a peek.</p>
         <Button size="sm" onClick={async () => setGranted(await browser.permissions.request(all))}>
-          Allow on all sites
+          Allow all sites
         </Button>
       </div>
     </div>

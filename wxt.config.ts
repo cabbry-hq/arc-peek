@@ -9,14 +9,14 @@ export default defineConfig({
   manifest: {
     name: 'Arc Peek: Link preview',
     description:
-      'Preview links in a floating window without leaving the page, like Peek in the Arc browser.',
+      'Preview links without leaving the page, like Peek in the Arc browser.',
     permissions: ['storage', 'declarativeNetRequest', 'webNavigation', 'contextMenus'],
     host_permissions: ['<all_urls>'],
     action: { default_title: 'Arc Peek settings' },
     commands: {
       'peek-hovered-link': {
         suggested_key: { default: 'Alt+Shift+P' },
-        description: 'Peek the link under the mouse pointer',
+        description: 'Peek the link under the pointer',
       },
     },
     // The peek page wraps the previewed site. Loading it from a chrome-extension://

@@ -1,2 +1,2 @@
-The components in this folder start from shadcn/ui (https://ui.shadcn.com), base-rhea style on Base UI,
-copied from the Pebble extension's set and adapted for Arc Peek.
+These components come from shadcn/ui (https://ui.shadcn.com) using the `base-rhea` style on Base UI,
+copied from the Pebble extension and adapted for Arc Peek.

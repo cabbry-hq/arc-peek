@@ -112,7 +112,7 @@ export function PeekPreview({ settings }: { settings: Settings }) {
             onClick={play}
             className="absolute right-2.5 bottom-2.5 inline-flex h-7 items-center rounded-full bg-background/85 px-3 text-[12px] font-medium text-muted-foreground shadow-sm ring-1 ring-foreground/10 backdrop-blur transition-[color,scale] duration-150 ease-out outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.97]"
           >
-            Replay
+            Replay animation
           </button>
         </div>
       </div>

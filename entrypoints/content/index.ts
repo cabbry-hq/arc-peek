@@ -226,7 +226,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       try {
         await view.mount();
       } catch (error) {
-        console.error('[Arc Peek] could not open preview', error);
+        console.error('[Arc Peek] could not open peek', error);
         await view.close();
         await sendToBackground({ type: 'peek:open-window', url });
       }
