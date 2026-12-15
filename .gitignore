@@ -1,2 +1,7 @@
 node_modules
+.output
+.wxt
 dist
+web-ext.config.ts
+*.log
+dev/e2e/shots

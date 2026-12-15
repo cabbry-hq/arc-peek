@@ -1,0 +1,88 @@
+import { launch, serviceWorker, SHOTS_DIR, pressEscape } from './launch.mjs';
+const [extDir] = process.argv.slice(2);
+const ctx = await launch(extDir);
+const sw = await serviceWorker(ctx);
+const extId = new URL(sw.url()).host;
+const log = (...a) => console.log(...a);
+
+// 1. Popup
+const popup = await ctx.newPage();
+await popup.setViewportSize({ width: 1024, height: 900 });
+await popup.goto(`chrome-extension://${extId}/options.html`);
+await popup.waitForTimeout(500);
+await popup.screenshot({ path: SHOTS_DIR + '/ui-options.png', fullPage: true });
+// choose Dark backdrop through the UI
+await popup.getByText('Dark', { exact: true }).click();
+await popup.waitForTimeout(300);
+log('settings after Dark:', JSON.stringify(await sw.evaluate(() => chrome.storage.sync.get(null))));
+await popup.close();
+
+// 2. Peek with dark backdrop on a real page
+const page = await ctx.newPage();
+await page.goto('https://en.wikipedia.org/wiki/Arc_(web_browser)');
+await page.waitForTimeout(1500);
+const link = page.locator('p a[href*="/wiki/"]:visible').first();
+const box = await link.boundingBox();
+await page.keyboard.down('Shift');
+await page.mouse.click(box.x + 5, box.y + box.height / 2);
+await page.keyboard.up('Shift');
+await page.waitForTimeout(3500);
+await page.screenshot({ path: SHOTS_DIR + '/ui-peek-dark.png' });
+
+const stageRect = () => page.evaluate(() => {
+  const host = [...document.querySelectorAll('arc-peek-view')].at(-1);
+  const r = host.shadowRoot.querySelector('.stage').getBoundingClientRect();
+  return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height) };
+});
+const before = await stageRect();
+
+// 3. Resize by dragging the right edge inwards by 150px (panel shrinks by 300px)
+const right = before.x + before.w;
+await page.mouse.move(right, 450);
+await page.mouse.down();
+await page.mouse.move(right - 150, 450, { steps: 8 });
+await page.mouse.up();
+await page.waitForTimeout(500);
+const after = await stageRect();
+log('resize: width', before.w, '->', after.w, '| stored:', JSON.stringify(await sw.evaluate(async () => (await chrome.storage.sync.get('settings')).settings.width)));
+await page.screenshot({ path: SHOTS_DIR + '/ui-peek-resized.png' });
+
+// 4. No nested peeks: inside a peek, Shift+click and click-and-hold do nothing
+//    special, and a plain click navigates within the peek.
+const innerFrame = () => page.frames().find((f) => f.url().includes('/peek.html')).childFrames()[0];
+const openCount = () => page.evaluate(() => [...document.querySelectorAll('arc-peek-view')].filter((h) => h.shadowRoot?.querySelector('dialog')?.open).length);
+const innerLink = innerFrame().locator('p a[href*="/wiki/"]:visible').nth(2);
+const ib = await innerLink.boundingBox();
+const ix = ib.x + 5, iy = ib.y + ib.height / 2;
+const innerHref = await innerLink.evaluate((a) => a.href);
+await page.mouse.move(ix, iy);
+await page.mouse.down();
+await page.waitForTimeout(800);
+const ringInside = await innerFrame().evaluate(() => document.querySelectorAll('arc-peek-hold').length);
+await page.mouse.up(); // a plain click after all: navigates inside the peek
+await page.waitForTimeout(2500);
+log('hold inside peek -> peeks open:', await openCount(), '| ring shown:', ringInside);
+log('click inside peek navigated the peek:', innerFrame().url() === innerHref, '| page url unchanged:', page.url().includes('Arc_(web_browser)'));
+await page.screenshot({ path: SHOTS_DIR + '/ui-peek-inner-click.png' });
+
+// 5. Esc closes the peek
+await pressEscape(page);
+await page.waitForTimeout(700);
+log('after Esc:', await openCount());
+
+// 6. Hover + shortcut (command delivered as the background would)
+const l2 = page.locator('p a[href*="/wiki/"]:visible').nth(5);
+const b2 = await l2.boundingBox();
+await page.mouse.move(b2.x + 5, b2.y + b2.height / 2);
+await page.waitForTimeout(200);
+await sw.evaluate(async () => {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  await chrome.tabs.sendMessage(tab.id, { type: 'peek:hovered' });
+});
+await page.waitForTimeout(1500);
+log('hover shortcut opened:', await openCount());
+await pressEscape(page);
+await page.waitForTimeout(600);
+log('scroll lock released:', await page.evaluate(() => document.documentElement.style.overflow === '' && document.body.style.overflow === ''));
+log('session rules left:', (await sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules())).length);
+await ctx.close();

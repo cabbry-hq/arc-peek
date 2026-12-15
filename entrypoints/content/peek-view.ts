@@ -1,0 +1,325 @@
+import { createShadowRootUi, type ContentScriptContext } from '#imports';
+import { peekPageUrl, sendToBackground } from '@/utils/messages';
+import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
+
+const ICONS = {
+  close:
+    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>',
+  newTab:
+    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>',
+  window:
+    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H160v400Z"/></svg>',
+};
+
+/** iOS drawer curve: fast start, long soft landing. For the sheet coming in. */
+const EASE_DRAWER = 'cubic-bezier(0.32, 0.72, 0, 1)';
+/** Strong ease-out, for fades and for leaving: responsive from the first frame. */
+const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const OPEN_MS = 460;
+/** Fraction of the open after which the backdrop starts to blur. */
+const BLUR_AT = 0.55;
+/** "Grow" starts at half size at the link: big enough to read as the peek, no distortion. */
+/** "Grow" starts about as wide as the link, within these bounds of the sheet's size. */
+const GROW_SCALE_MIN = 0.06;
+const GROW_SCALE_MAX = 0.25;
+/** "Slide up" rises from slightly smaller than full size. */
+const SLIDE_FROM_SCALE = 0.94;
+const MIN_PX = { width: 320, height: 240 };
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+interface PeekViewOptions {
+  ctx: ContentScriptContext;
+  url: string;
+  /** Where the link sat on screen, for the "grow from link" animation. */
+  originRect: DOMRect | null;
+  /** Opened from the keyboard: appear at once, no animation. */
+  instant?: boolean;
+  settings: Settings;
+  onClosed: (view: PeekView) => void;
+}
+
+export class PeekView {
+  readonly id = crypto.randomUUID();
+  readonly url: string;
+
+  private ui?: Awaited<ReturnType<typeof createShadowRootUi<void>>>;
+  private dialog!: HTMLDialogElement;
+  private stage!: HTMLElement;
+  private frame!: HTMLIFrameElement;
+  private closing: Promise<void> | null = null;
+  private settings: Settings;
+  /** Set when the site refused; the buttons then open that page, not the original link. */
+  private blockedUrl: string | null = null;
+
+  constructor(private readonly options: PeekViewOptions) {
+    this.url = options.url;
+    this.settings = options.settings;
+  }
+
+  async mount() {
+    const { ctx } = this.options;
+    const ui = await createShadowRootUi(ctx, {
+      name: 'arc-peek-view',
+      position: 'inline',
+      // <html> rather than <body>: some apps re-render <body> and would drop us.
+      anchor: () => document.documentElement,
+      append: 'last',
+      // Keep keystrokes in the peek from reaching the page's own shortcuts.
+      isolateEvents: true,
+      onMount: (container) => {
+        container.innerHTML = `
+          <dialog class="peek" aria-label="Link preview">
+            <div class="stage">
+              <div class="panel">
+                <iframe class="frame" title="Link preview"
+                  allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
+                <div class="blocked" hidden>
+                  <p class="blocked-title">This site can't be shown in a preview.</p>
+                  <p class="blocked-host"></p>
+                  <div class="blocked-actions">
+                    <button type="button" class="pill" data-action="window">Open in a window</button>
+                    <button type="button" class="pill" data-action="tab">Open in new tab</button>
+                  </div>
+                </div>
+              </div>
+              <div class="handle handle-left" data-edge="left"></div>
+              <div class="handle handle-right" data-edge="right"></div>
+              <div class="handle handle-bottom" data-edge="bottom"></div>
+              <div class="handle handle-corner" data-edge="corner"></div>
+              <div class="actions">
+                <button type="button" class="icon" data-action="close" title="Close (Esc)" aria-label="Close preview">${ICONS.close}</button>
+                <button type="button" class="icon" data-action="tab" title="Open in new tab" aria-label="Open in new tab">${ICONS.newTab}</button>
+                <button type="button" class="icon" data-action="window" title="Open in a window" aria-label="Open in a window">${ICONS.window}</button>
+              </div>
+            </div>
+          </dialog>`;
+      },
+    });
+    if (this.closing) return; // closed before it even appeared
+    this.ui = ui;
+    ui.mount();
+
+    const root = this.ui.uiContainer;
+    this.dialog = root.querySelector('dialog')!;
+    this.stage = root.querySelector('.stage')!;
+    this.frame = root.querySelector('.frame')!;
+    this.applySettings(this.settings);
+    this.bindEvents();
+
+    this.dialog.showModal();
+    // The page starts loading once the sheet has landed, not during the
+    // slide: a same-site page loads in this tab's own renderer, and its
+    // parsing and scripts dropped the slide to 10-20 fps. The header rule
+    // for the tab is installed meanwhile, before the first request goes out.
+    // The blur starts while the sheet is still settling: by BLUR_AT of the
+    // open, the drawer curve has covered most of the distance, so the
+    // expensive frames land where the motion is too small to see.
+    const settle = () => {
+      if (!this.closing) this.dialog.dataset.settled = ''; // now the backdrop may blur
+    };
+    const moving = !this.options.instant && !reducedMotion();
+    setTimeout(settle, moving ? Math.round(OPEN_MS * BLUR_AT) : 0);
+    await Promise.all([
+      this.animateIn().then(settle),
+      sendToBackground({ type: 'peek:prepare' }).catch(() => {}),
+    ]);
+    if (this.closing) return;
+    // The peek page paints its own surface from here on; see .panel[data-loaded].
+    this.frame.addEventListener('load', () => this.frame.parentElement!.setAttribute('data-loaded', ''), { once: true });
+    this.frame.src = peekPageUrl(this.url, this.id);
+    this.frame.focus();
+  }
+
+  applySettings(settings: Settings) {
+    this.settings = settings;
+    if (!this.ui) return; // still mounting; mount() applies this.settings
+    this.dialog.dataset.backdrop = settings.backdrop;
+    this.dialog.style.setProperty('--peek-w', String(settings.width));
+    this.dialog.style.setProperty('--peek-h', String(settings.height));
+  }
+
+  /** False once the page has thrown our element out of the DOM. */
+  get isAttached() {
+    return !this.ui || this.ui.shadowHost.isConnected;
+  }
+
+  /** The site refused to be embedded and the user prefers a message over a window. */
+  showBlocked(url: string) {
+    this.blockedUrl = url;
+    const blocked = this.dialog.querySelector<HTMLElement>('.blocked')!;
+    blocked.querySelector('.blocked-host')!.textContent = new URL(url).host;
+    blocked.hidden = false;
+    this.frame.hidden = true;
+  }
+
+  /**
+   * Every close is instant (Esc, a click outside, the close button): the user
+   * is going back to the page, so the page shows right away.
+   */
+  close(): Promise<void> {
+    this.closing ??= this.runClose();
+    return this.closing;
+  }
+
+  private async runClose() {
+    if (this.ui && this.dialog.open) this.dialog.close();
+    this.ui?.remove();
+    this.options.onClosed(this);
+  }
+
+  private bindEvents() {
+    const { dialog } = this;
+
+    dialog.addEventListener('click', (event) => {
+      const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
+      if (action === 'close') void this.close();
+      const target = this.blockedUrl ?? this.url;
+      if (action === 'tab') {
+        window.open(target, '_blank', 'noopener');
+        void this.close();
+      }
+      if (action === 'window') {
+        void sendToBackground({ type: 'peek:open-window', url: target });
+        void this.close();
+      }
+    });
+
+    // Click on the backdrop (outside the panel) closes. Require the press to
+    // start there too, so ending a resize drag outside the panel doesn't.
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', (event) => {
+      pressedOutside = event.target === dialog;
+    });
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog && pressedOutside) void this.close();
+    });
+
+    // Escape while focus is on the host page side. (When focus is inside the
+    // previewed page, its content script relays Escape through the background.)
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      void this.close();
+    });
+    // The browser can force-close a dialog (e.g. Escape spammed); clean up anyway.
+    dialog.addEventListener('close', () => void this.close());
+
+    for (const handle of dialog.querySelectorAll<HTMLElement>('.handle')) {
+      handle.addEventListener('pointerdown', (event) => this.startResize(event, handle.dataset.edge!));
+    }
+  }
+
+  /**
+   * The panel stays centred, so dragging one edge grows both sides: the size
+   * changes by twice the pointer movement.
+   */
+  private startResize(event: PointerEvent, edge: string) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget as HTMLElement;
+    handle.setPointerCapture(event.pointerId);
+    this.dialog.classList.add('resizing');
+
+    const start = { x: event.clientX, y: event.clientY, rect: this.stage.getBoundingClientRect() };
+    const vw = innerWidth;
+    const vh = innerHeight;
+    let width = this.settings.width;
+    let height = this.settings.height;
+
+    const onMove = (move: PointerEvent) => {
+      const dx = move.clientX - start.x;
+      const dy = move.clientY - start.y;
+      if (edge === 'left' || edge === 'right' || edge === 'corner') {
+        const px = start.rect.width + (edge === 'left' ? -dx : dx) * 2;
+        width = toPercent(Math.max(px, MIN_PX.width), vw);
+      }
+      if (edge === 'bottom' || edge === 'corner') {
+        const px = start.rect.height + dy * 2;
+        height = toPercent(Math.max(px, MIN_PX.height), vh);
+      }
+      this.dialog.style.setProperty('--peek-w', String(width));
+      this.dialog.style.setProperty('--peek-h', String(height));
+    };
+
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      this.dialog.classList.remove('resizing');
+      // Remember the size for every future peek (and other open ones).
+      void updateSettings({ width: Math.round(width), height: Math.round(height) });
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp, { once: true });
+    handle.addEventListener('pointercancel', onUp, { once: true });
+  }
+
+  /** Resolves when the sheet has landed (or at once, when there's nothing to wait for). */
+  private animateIn(): Promise<void> {
+    if (this.options.instant) return Promise.resolve();
+    const landed = (animation: Animation) => animation.finished.then(
+      () => {},
+      () => {}, // cancelled by an early close
+    );
+
+    this.dialog.animate(
+      { opacity: [0, 1] },
+      { pseudoElement: '::backdrop', duration: 220, easing: EASE_OUT },
+    );
+    if (reducedMotion()) {
+      return landed(this.stage.animate({ opacity: [0, 1] }, { duration: 150, easing: EASE_OUT }));
+    }
+
+    const grow = this.settings.animation === 'growIn' ? this.growTransform() : null;
+    if (grow) {
+      // Out of the link: a small sheet centred on the link that moves into
+      // place as it scales up. Uniform scale, so the sheet keeps its shape.
+      const actions = this.dialog.querySelector('.actions')!;
+      actions.animate({ opacity: [0, 1] }, { duration: 200, delay: 260, easing: EASE_OUT, fill: 'backwards' });
+      return landed(
+        this.stage.animate(
+          [
+            { transform: grow, opacity: 0 },
+            { opacity: 1, offset: 0.15 },
+            { transform: 'none', opacity: 1 },
+          ],
+          { duration: OPEN_MS, easing: EASE_DRAWER },
+        ),
+      );
+    }
+
+    // Start just below the fold (plus room for the shadow), not a whole
+    // viewport away: less distance per frame for the same duration.
+    const below = Math.round(innerHeight - this.stage.getBoundingClientRect().top + 24);
+    return landed(
+      this.stage.animate(
+        { transform: [`translateY(${below}px) scale(${SLIDE_FROM_SCALE})`, 'none'] },
+        { duration: OPEN_MS, easing: EASE_DRAWER },
+      ),
+    );
+  }
+
+  /**
+   * The sheet shrunk onto the link that opened it, as a transform about the
+   * sheet's centre; null when there's no link (context menu, shortcut on an
+   * offscreen link) or the stage has no size yet.
+   */
+  private growTransform(): string | null {
+    const link = this.options.originRect;
+    if (!link || link.width <= 0) return null;
+    const to = this.stage.getBoundingClientRect();
+    if (to.width <= 0 || to.height <= 0) return null;
+    const scale = clamp(Math.max(link.width / to.width, link.height / to.height), GROW_SCALE_MIN, GROW_SCALE_MAX);
+    const dx = Math.round(link.left + link.width / 2 - (to.left + to.width / 2));
+    const dy = Math.round(link.top + link.height / 2 - (to.top + to.height / 2));
+    return `translate(${dx}px, ${dy}px) scale(${scale.toFixed(3)})`;
+  }
+
+}
+
+function toPercent(px: number, total: number) {
+  return Math.min(SIZE_LIMITS.max, Math.max(SIZE_LIMITS.min, (px / total) * 100));
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}

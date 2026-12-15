@@ -1,0 +1,37 @@
+/** Messages sent from content scripts and the peek page to the background. */
+export type ToBackground =
+  /** A peek is about to load: let frames in this tab ignore anti-framing headers. */
+  | { type: 'peek:prepare' }
+  /** Every peek in this tab has closed. */
+  | { type: 'peek:release' }
+  /** A link was triggered in a sub-frame; open it from the tab's top frame. */
+  /** `instant`: opened from the keyboard, so it appears without animating. */
+  | { type: 'peek:relay-open'; url: string; instant?: boolean }
+  /** Escape was pressed inside a peek (focus was inside the previewed page). */
+  | { type: 'peek:escape' }
+  /** From the peek page: an http:// link upgraded to https:// still hasn't shown anything. */
+  | { type: 'peek:upgrade-timeout' }
+  /** Sent by a previewed page that hid itself because it is framed. */
+  | { type: 'peek:frame-blank' }
+  /** Open the URL in a small popup window instead of an in-page peek. */
+  | { type: 'peek:open-window'; url: string }
+  /** Escape in a fallback peek window: close that window. */
+  | { type: 'peek:window-escape' };
+
+/** Messages the background sends to a tab's content scripts. */
+export type ToContent =
+  | { type: 'peek:open'; url: string; instant?: boolean }
+  | { type: 'peek:close-top' }
+  | { type: 'peek:blocked'; peekId: string; url: string }
+  | { type: 'peek:hovered' };
+
+export function sendToBackground<T = unknown>(message: ToBackground): Promise<T> {
+  return browser.runtime.sendMessage(message);
+}
+
+export const PEEK_PAGE_PATH = '/peek.html';
+
+export function peekPageUrl(url: string, peekId: string) {
+  const params = new URLSearchParams({ u: url, id: peekId });
+  return `${browser.runtime.getURL(PEEK_PAGE_PATH)}?${params}`;
+}

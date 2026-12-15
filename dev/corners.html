@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Arc Peek: corners</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 16px/1.5 system-ui, sans-serif;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      a {
+        position: fixed;
+        padding: 6px 2px;
+        color: light-dark(#0b57d0, #8ab4f8);
+      }
+      .top {
+        top: 12px;
+      }
+      .bottom {
+        bottom: 12px;
+      }
+      .left {
+        left: 16px;
+      }
+      .right {
+        right: 16px;
+      }
+      .h-center {
+        left: 50%;
+        translate: -50% 0;
+      }
+      .center {
+        top: 50%;
+        left: 50%;
+        translate: -50% -50%;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="top left" href="https://en.wikipedia.org/wiki/Web_browser">Web browser</a>
+    <a class="top h-center" href="https://example.com/">example.com</a>
+    <a class="top right" href="https://developer.mozilla.org/en-US/docs/Web/HTML/Element/a">MDN: the a element</a>
+
+    <a class="center" href="https://en.wikipedia.org/wiki/Hyperlink">Hyperlink</a>
+
+    <a class="bottom left" href="https://news.ycombinator.com/">Hacker News</a>
+    <a class="bottom h-center" href="https://github.com/wxt-dev/wxt">wxt-dev/wxt</a>
+    <a class="bottom right" href="https://en.wikipedia.org/wiki/Arc_(web_browser)">Arc (web browser)</a>
+  </body>
+</html>

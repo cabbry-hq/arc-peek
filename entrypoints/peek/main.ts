@@ -1,0 +1,39 @@
+import { sendToBackground } from '@/utils/messages';
+
+/**
+ * The peek page sits between the website the user is reading and the site
+ * being previewed. It is an extension page, so the host page's CSP can't stop
+ * it from loading, and it never has to be relaxed.
+ */
+/** How long an http:// link gets over https:// before it falls back to a window. */
+const HTTP_UPGRADE_TIMEOUT_MS = 6000;
+
+const params = new URLSearchParams(location.search);
+const url = params.get('u');
+
+if (url && /^https?:\/\//i.test(url)) {
+  const frame = document.createElement('iframe');
+  frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  // This page is a secure context, so an http:// frame would be blocked as mixed
+  // content. Try https; if the site has none, the background sees the network
+  // error and falls back to a window with the original http:// URL.
+  frame.src = url.replace(/^http:/i, 'https:');
+  if (/^http:/i.test(url)) {
+    // An http-only site can hang on https instead of failing. Ask the background
+    // to fall back if nothing has shown by then.
+    setTimeout(() => void sendToBackground({ type: 'peek:upgrade-timeout' }), HTTP_UPGRADE_TIMEOUT_MS);
+  }
+  frame.addEventListener('load', () => document.querySelector('.progress')?.classList.add('done'), {
+    once: true,
+  });
+  document.body.append(frame);
+  // Hand keyboard focus to the previewed page once it exists. Until then focus
+  // stays here, where the Escape handler below can hear it.
+  frame.addEventListener('load', () => frame.focus(), { once: true });
+}
+
+// Focus is here before the previewed page loads, or if it has no content script.
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') void sendToBackground({ type: 'peek:escape' });
+});
