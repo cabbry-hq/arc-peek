@@ -55,13 +55,19 @@ const committedKey = (tabId: number, peekFrameId: number) =>
  */
 const peekFrameKey = (tabId: number, frameId: number) =>
   `session:peek-frame:${tabId}:${frameId}` as const;
-/** Fallback popup windows, so Escape can close them (and nothing else). */
+/**
+ * Fallback popup windows, so Escape can close them (and nothing else). The
+ * value is the id of the tab the window was opened from.
+ */
 const peekWindowKey = (windowId: number) => `session:peek-window:${windowId}` as const;
 type PeekFrame = { id: string; url: string };
 
 export default defineBackground(() => {
   // No popup: the toolbar icon opens the settings page in a tab (or focuses it).
-  browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
+  browser.action.onClicked.addListener(() => {
+    void browser.runtime.openOptionsPage();
+    void dropOrphanRules();
+  });
 
   // A rule whose peek is gone (its removal failed, or the worker stopped
   // mid-release) is dropped whenever the worker starts.
@@ -167,7 +173,7 @@ export default defineBackground(() => {
     if (info.menuItemId !== 'peek-link' || !url || !isWebUrl(url)) return;
     if (tab?.id == null || tab.id < 0) return; // TAB_ID_NONE: e.g. a devtools page
     const delivered = await sendToTab(tab.id, { type: 'peek:open', url });
-    if (!delivered) await openPeekWindow(url, tab.windowId);
+    if (!delivered) await openPeekWindow(url, tab);
   });
 });
 
@@ -195,7 +201,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       if (!hasTab || !isWebUrl(message.url)) return false;
       // No content script in the top frame (e.g. a restricted page): use a window.
       if (!(await sendToTab(tabId, { type: 'peek:open', url: message.url, instant: message.instant }))) {
-        await openPeekWindow(message.url, sender.tab?.windowId);
+        await openPeekWindow(message.url, sender.tab);
       }
       return true;
     case 'peek:escape':
@@ -226,13 +232,13 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     }
     case 'peek:open-window':
       if (!fromTop || !isWebUrl(message.url)) return false;
-      await openPeekWindow(message.url, sender.tab?.windowId);
+      await openPeekWindow(message.url, sender.tab);
       return true;
     case 'peek:window-escape': {
       // True if this was a fallback window (now closing); false tells the page
       // to stop asking.
       const windowId = sender.tab?.windowId;
-      if (!fromTop || windowId == null || !(await storage.getItem(peekWindowKey(windowId)))) return false;
+      if (!fromTop || windowId == null || (await storage.getItem<number>(peekWindowKey(windowId))) == null) return false;
       await browser.windows.remove(windowId);
       return true;
     }
@@ -316,10 +322,11 @@ async function releaseTab(tabId: number) {
   try {
     await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleIdForTab(tabId)] });
   } catch (error) {
-    // Keep the owner recorded, so dropOrphanRules or the next release can
-    // still find the rule.
+    // Forget the peek anyway: with no owner left, dropOrphanRules removes the
+    // rule, now in a moment or when the worker next starts. (A kept owner
+    // would make it skip the rule for good.)
     console.error('[Arc Peek] could not remove the header rule', error);
-    return;
+    setTimeout(() => void dropOrphanRules(), 5000);
   }
   const all = await browser.storage.session.get(null);
   const prefixes = [`peek-committed:${tabId}:`, `peek-frame:${tabId}:`];
@@ -415,11 +422,11 @@ async function dismissIfEmpty(tabId: number, peekFrameId: number, peekId: string
  * centred on the current window, using the same size as the peek. Escape
  * closes it (see the content script).
  */
-async function openPeekWindow(url: string, parentWindowId?: number) {
+async function openPeekWindow(url: string, opener?: Browser.tabs.Tab) {
   if (!isWebUrl(url)) return;
   const { width, height } = await getSettings();
-  const parent = await (parentWindowId != null
-    ? browser.windows.get(parentWindowId)
+  const parent = await (opener?.windowId != null
+    ? browser.windows.get(opener.windowId)
     : browser.windows.getLastFocused()
   ).catch(() => null);
 
@@ -437,5 +444,5 @@ async function openPeekWindow(url: string, parentWindowId?: number) {
   const created = await browser.windows
     .create({ ...options, ...bounds })
     .catch(() => browser.windows.create(options));
-  if (created?.id != null) await storage.setItem(peekWindowKey(created.id), true);
+  if (created?.id != null) await storage.setItem(peekWindowKey(created.id), opener?.id ?? -1);
 }

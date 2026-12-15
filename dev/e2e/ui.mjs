@@ -34,7 +34,7 @@ await page.screenshot({ path: SHOTS_DIR + '/ui-peek-dark.png' });
 const stageRect = async () => {
   const peek = page.frames().find((f) => f.url().includes('/peek.html'));
   const r = await (await peek.frameElement()).boundingBox();
-  return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height) };
+  return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
 };
 const before = await stageRect();
 
@@ -50,6 +50,14 @@ const storedWidth = await sw.evaluate(async () => (await chrome.storage.sync.get
 check('resize shrinks the peek by twice the drag', Math.abs(before.w - after.w - 300) <= 8, before.w, '->', after.w);
 check('resize is saved', Math.abs(storedWidth - (after.w / 1400) * 100) <= 1.5, 'stored', storedWidth);
 await page.screenshot({ path: SHOTS_DIR + '/ui-peek-resized.png' });
+
+// 3b. The frame around the sheet is part of it: clicks on the rim (top, and
+//     the outer edge of the side) don't close the peek.
+const openPeekCount = () => page.evaluate(() => document.querySelectorAll('arc-peek-view').length);
+await page.mouse.click(after.x + after.w / 2, after.y - 5);
+await page.mouse.click(after.x + after.w + 8, after.y + 200);
+await page.waitForTimeout(300);
+check('a click on the frame keeps the peek open', (await openPeekCount()) === 1);
 
 // 4. No nested peeks: inside a peek, Shift+click and click-and-hold do nothing
 //    special, and a plain click navigates within the peek.

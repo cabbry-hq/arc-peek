@@ -87,14 +87,15 @@ async function hasCaptcha(frame) {
 }
 
 /**
- * Fallback windows the extension has opened: it records each one in session
- * storage. Only these are ever closed, never a tab or window of the user's.
+ * Fallback windows opened from the test's own tab: the extension records each
+ * one in session storage with the tab it came from. Only these are ever
+ * closed, never a window of the user's (their own peeks included).
  */
 const peekWindowIds = async () =>
   new Set(
     await evaluate(
       store,
-      `chrome.storage.session.get(null).then((all) => Object.keys(all).filter((k) => k.startsWith('peek-window:')).map((k) => Number(k.split(':')[1])))`,
+      `chrome.storage.session.get(null).then((all) => Object.entries(all).filter(([k, opener]) => k.startsWith('peek-window:') && opener === ${tabId}).map(([k]) => Number(k.split(':')[1])))`,
     ),
   );
 const closeWindow = (id) => evaluate(store, `chrome.windows.remove(${id}).then(() => true, () => false)`);
@@ -118,6 +119,8 @@ const { targetId: tab } = await send('Target.createTarget', {
   background: true,
 });
 await sleep(1000);
+// The test tab's own id, read while it is still an extension page.
+const tabId = await evaluate(tab, `chrome.tabs.getCurrent().then((t) => t.id)`);
 // Known starting point: default settings. This is the user's own profile, so
 // keep what they had and put it back at the end.
 const savedSettings = await evaluate(store, `chrome.storage.sync.get('settings').then((s) => s.settings ?? null)`);
@@ -265,6 +268,21 @@ try {
 if (results.targets.length) {
   const counts = results.targets.reduce((acc, r) => ((acc[r.result] = (acc[r.result] ?? 0) + 1), acc), {});
   console.log('\nTARGETS', JSON.stringify(counts));
-  // A refused peek is the one outcome that must never happen.
-  if (counts.REFUSED || counts.unknown || counts.error) process.exitCode = 1;
+  // A refused peek is the one outcome that must never happen. No frame and no
+  // window means the peek never opened at all.
+  if (counts.REFUSED || counts.unknown || counts.error || counts['no-frame']) process.exitCode = 1;
+}
+
+if (results.hosts.length) {
+  // Every interaction must have happened, on every host that had a link.
+  const broken = results.hosts.filter(
+    (r) =>
+      r.result?.startsWith('error') ||
+      (r.result !== 'no-link-found' &&
+        (r.shiftOpenMs == null || r.escMs == null || r.holdOpenMs == null || r.backdropMs == null ||
+          !r.holdKeptPage || r.ringLeft !== 0 || !r.plainClickNoPeek)),
+  );
+  console.log('\nHOSTS', `${results.hosts.length - broken.length}/${results.hosts.length} ok`);
+  for (const r of broken) console.log('FAIL', r.host);
+  if (broken.length) process.exitCode = 1;
 }

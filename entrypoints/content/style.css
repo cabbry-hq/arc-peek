@@ -2,7 +2,7 @@
    here can leak into the page and the page's CSS can't reach in. */
 
 dialog.peek {
-  --gutter: 64px; /* room for the action buttons beside the panel */
+  --gutter: 72px; /* room for the frame and the action buttons beside the panel */
   --radius: 12px;
   /* The frame: a thick rim around the sheet, a soft grey that sets the white
      page apart on any site (a little of the blurred page shows through), with
@@ -64,6 +64,12 @@ dialog.peek[data-settled][data-backdrop='dim']::backdrop {
 dialog.peek[data-settled][data-backdrop='none']::backdrop {
   backdrop-filter: none;
 }
+/* Forced colors drop box-shadows, and with them the frame: keep an edge. */
+@media (forced-colors: active) {
+  .panel {
+    outline: 1px solid CanvasText;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   dialog.peek[data-settled]::backdrop {
     transition: none;
@@ -73,9 +79,18 @@ dialog.peek[data-settled][data-backdrop='none']::backdrop {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: min(calc(var(--peek-w, 88) * 1vw), calc(100vw - 2 * var(--gutter)));
-  height: min(calc(var(--peek-h, 94) * 1dvh), calc(100dvh - 24px));
+  /* 100% is the dialog, which (unlike 100vw) leaves out a classic scrollbar. */
+  width: min(calc(var(--peek-w, 88) * 1vw), calc(100% - 2 * var(--gutter)));
+  height: min(calc(var(--peek-h, 94) * 1dvh), calc(100% - 40px));
   will-change: transform;
+}
+/* The frame is a box-shadow, which takes no clicks. This gives it a body, so a
+   click on the rim isn't a click on the backdrop (which closes the peek). */
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--frame) + 1px));
+  border-radius: calc(var(--radius) + var(--frame) + 1px);
 }
 
 .panel {
@@ -128,7 +143,7 @@ dialog.resizing {
   user-select: none;
 }
 
-/* Resize handles: invisible strips straddling the panel edges. */
+/* Resize handles: invisible strips over the frame, reaching 3px into the panel. */
 .handle {
   position: absolute;
   z-index: 1;
@@ -138,24 +153,20 @@ dialog.resizing {
 .handle-right {
   top: var(--radius);
   bottom: var(--radius);
-  width: 12px;
+  width: calc(var(--frame) + 4px);
   cursor: ew-resize;
 }
-/* Narrower on the right, so the strip doesn't reach the action buttons. */
-.handle-right {
-  width: 9px;
-}
 .handle-left {
-  left: -6px;
+  left: calc(-1 * var(--frame) - 1px);
 }
 .handle-right {
-  right: -6px;
+  right: calc(-1 * var(--frame) - 1px);
 }
 .handle-bottom {
   left: var(--radius);
   right: var(--radius);
-  bottom: -6px;
-  height: 12px;
+  bottom: calc(-1 * var(--frame) - 1px);
+  height: calc(var(--frame) + 4px);
   cursor: ns-resize;
 }
 .handle-corner {

@@ -65,6 +65,7 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
   ctx.addEventListener(window, 'pointerdown', (event) => {
     cancel();
     swallowNextClick = false;
+    clearTimeout(swallowTimer); // a new press: the last hold's timer is stale
     if (!event.isTrusted || event.button !== 0 || event.pointerType === 'touch') return;
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return; // modifier clicks
     const duration = options.duration();

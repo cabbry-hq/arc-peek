@@ -263,12 +263,12 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       return stack.at(-1)?.close();
     },
 
-    /** `url` is the page that failed, which may differ from the link that was peeked. */
     /** Closes the peek without a window: its page was handled elsewhere. */
     dismiss(peekId: string) {
       return stack.find((v) => v.id === peekId)?.close();
     },
 
+    /** `url` is the page that failed, which may differ from the link that was peeked. */
     async handleBlocked(peekId: string, url: string) {
       const view = stack.find((v) => v.id === peekId);
       const settings = getSettings();
