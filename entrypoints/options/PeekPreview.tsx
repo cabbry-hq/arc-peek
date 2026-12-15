@@ -91,11 +91,17 @@ export function PeekPreview({ settings }: { settings: Settings }) {
             <div ref={backdrop} className={cn('absolute inset-0', BACKDROP[settings.backdrop])} />
             <div
               ref={stage}
-              className="absolute inset-0 m-auto overflow-hidden bg-background shadow-[0_2px_6px_rgb(0_0_0/0.14),0_8px_20px_rgb(0_0_0/0.12)] ring-1 ring-foreground/10 dark:bg-[oklch(0.22_0.008_265)]"
+              className="absolute inset-0 m-auto overflow-hidden bg-background dark:bg-[oklch(0.22_0.008_265)]"
               style={{
                 width: `min(${settings.width}%, calc(100% - ${u(10)}))`,
                 height: `min(${settings.height}%, calc(100% - ${u(6)}))`,
                 borderRadius: u(5),
+                // The peek's frame (content/style.css), at preview scale.
+                boxShadow: [
+                  `0 0 0 ${u(2.5)} light-dark(rgb(233 235 239 / 0.92), rgb(64 65 70 / 0.82))`,
+                  `0 0 0 calc(${u(2.5)} + 1px) light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1))`,
+                  '0 8px 20px rgb(0 0 0 / 0.12)',
+                ].join(', '),
               }}
             >
               <div className="h-[34%] bg-gradient-to-br from-primary/35 to-primary/10" />

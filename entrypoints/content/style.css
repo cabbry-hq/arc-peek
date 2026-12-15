@@ -3,7 +3,13 @@
 
 dialog.peek {
   --gutter: 64px; /* room for the action buttons beside the panel */
-  --radius: 10px;
+  --radius: 12px;
+  /* The frame: a thick rim around the sheet, a soft grey that sets the white
+     page apart on any site (a little of the blurred page shows through), with
+     a hairline edge outside. */
+  --frame: 8px;
+  --frame-fill: light-dark(rgb(233 235 239 / 0.92), rgb(64 65 70 / 0.82));
+  --frame-edge: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
   --button-bg: #fff;
   --button-hover: #ececec;
   --button-fg: #3c4043;
@@ -81,9 +87,10 @@ dialog.peek[data-settled][data-backdrop='none']::backdrop {
   overflow: hidden;
   background: var(--surface);
   box-shadow:
-    rgb(17 17 26 / 0.1) 0 4px 16px,
-    rgb(17 17 26 / 0.1) 0 8px 24px,
-    rgb(17 17 26 / 0.1) 0 16px 56px;
+    0 0 0 var(--frame) var(--frame-fill),
+    0 0 0 calc(var(--frame) + 1px) var(--frame-edge),
+    rgb(17 17 26 / 0.08) 0 8px 24px,
+    rgb(17 17 26 / 0.12) 0 24px 64px;
 }
 /* Once the page is showing, the surface goes: behind the page's own pixels it
    only leaked through the anti-aliased rounded corners as a pale fringe. */
@@ -162,7 +169,7 @@ dialog.resizing {
 .actions {
   position: absolute;
   top: 48px;
-  left: calc(100% + 14px);
+  left: calc(100% + var(--frame) + 14px);
   display: flex;
   flex-direction: column;
   gap: 12px;
