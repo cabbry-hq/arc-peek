@@ -1,6 +1,8 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
 import { peekPageUrl, sendToBackground } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
+import { surfaceFor } from '@/utils/surfaces';
+import { schemeBehindSheet } from './theme';
 
 const ICONS = {
   close:
@@ -54,10 +56,13 @@ export class PeekView {
   private blockedUrl: string | null = null;
   /** Ends the resize in progress, if any. */
   private resizing: AbortController | null = null;
+  /** What this site painted last time, read while the shadow root is built. */
+  private readonly surface: Promise<string | null>;
 
   constructor(private readonly options: PeekViewOptions) {
     this.url = options.url;
     this.settings = options.settings;
+    this.surface = surfaceFor(options.url).catch(() => null);
   }
 
   async mount() {
@@ -102,6 +107,7 @@ export class PeekView {
           </dialog>`;
       },
     });
+    const surface = await this.surface;
     if (this.closing) return; // closed before it even appeared
     this.ui = ui;
     ui.mount();
@@ -113,6 +119,11 @@ export class PeekView {
     this.frame.title = `Peek: ${new URL(this.url).host}`;
     this.applySettings(this.settings);
     this.bindEvents();
+    // The frame and buttons match the page they sit on, whatever the OS theme.
+    // Sampled before showModal(): a modal dialog makes the page inert, and
+    // inert elements drop out of hit testing.
+    this.dialog.dataset.scheme = schemeBehindSheet(this.settings);
+    if (surface) this.frame.parentElement!.style.setProperty('--page-surface', surface);
 
     this.dialog.showModal();
     const firstFocus = ui.shadow.activeElement;
@@ -140,7 +151,7 @@ export class PeekView {
     }
     // The peek page paints its own surface from here on; see .panel[data-loaded].
     this.frame.addEventListener('load', () => this.frame.parentElement!.setAttribute('data-loaded', ''), { once: true });
-    this.frame.src = peekPageUrl(this.url, this.id);
+    this.frame.src = peekPageUrl(this.url, this.id, surface);
     // Hand focus to the page unless the user has already moved it (Tab).
     const focused = ui.shadow.activeElement;
     if (!focused || focused === firstFocus) this.frame.focus();

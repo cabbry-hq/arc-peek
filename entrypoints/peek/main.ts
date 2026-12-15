@@ -10,6 +10,10 @@ const HTTP_UPGRADE_TIMEOUT_MS = 6000;
 
 const params = new URLSearchParams(location.search);
 const url = params.get('u');
+// The colour the site painted last time. Checked: any page can load this one
+// with a query string of its own.
+const surface = params.get('bg');
+if (surface && CSS.supports('color', surface)) document.documentElement.style.setProperty('--surface', surface);
 
 if (url && /^https?:\/\//i.test(url)) {
   const frame = document.createElement('iframe');

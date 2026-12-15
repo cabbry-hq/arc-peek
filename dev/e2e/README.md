@@ -10,6 +10,7 @@ real sites. Install dependencies in this folder with
 | `targets.mjs <extDir> <label> [filter]` | 38 sites peeked from example.com load without being refused | Throwaway Chromium |
 | `hosts.mjs <extDir> <label> [filter]` | Shift+click, Esc, click-and-hold and backdrop close on popular sites | Throwaway Chromium |
 | `ui.mjs [extDir]` | Settings page, resize, no peeks from inside a peek, Esc, hover shortcut | Throwaway Chromium |
+| `theme.mjs <extDir> <label> <light\|dark> [host]` | Frame and buttons follow the page behind; a second peek of a site starts on its remembered colour | Throwaway Chromium |
 | `fallback.mjs [extDir]` | http-only and blocked sites open in a window; Esc closes it | Throwaway Chromium |
 | `hang.mjs`, `bust.mjs` | https upgrade that never answers; same-origin frame-buster | Throwaway Chromium |
 

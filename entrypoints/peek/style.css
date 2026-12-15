@@ -6,8 +6,8 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  /* Same surface as the sheet (content/style.css .panel). */
-  background: light-dark(#fff, #1c1c1e);
+  /* Same surface as the sheet (content/style.css .panel); main.ts sets it. */
+  background: var(--surface, #fff);
 }
 
 iframe {

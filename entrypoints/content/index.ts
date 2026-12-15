@@ -5,6 +5,7 @@ import { sendToBackground, type ToContent } from '@/utils/messages';
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { PeekView } from './peek-view';
+import { reportPageSurface } from './theme';
 
 export default defineContentScript({
   matches: ['<all_urls>'],
@@ -133,6 +134,9 @@ export default defineContentScript({
         }, 2500);
       });
     }
+
+    // The page shown in a peek tells the next peek of its site what to start on.
+    if (ancestors[0] === peekOrigin) reportPageSurface(ctx);
 
     ctx.addEventListener(window, 'keyup', (event) => {
       if (event.key !== 'Escape' || Date.now() - escapeUpAfterClose > 1000) return;

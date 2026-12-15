@@ -3,6 +3,7 @@ import { storage } from '#imports';
 import type { ToBackground, ToContent } from '@/utils/messages';
 import { PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
+import { rememberSurface } from '@/utils/surfaces';
 
 /**
  * Why sites "refused to connect" before 1.4: the old rule matched the exact
@@ -211,6 +212,11 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     case 'peek:open-window':
       if (!isWebUrl(message.url)) return false;
       await openPeekWindow(message.url, sender.tab?.windowId);
+      return true;
+    case 'peek:surface':
+      // The origin comes from Chrome, not the message: a page can only speak for itself.
+      if (!sender.url || !isWebUrl(sender.url)) return false;
+      await rememberSurface(new URL(sender.url).origin, message.color);
       return true;
     case 'peek:window-escape': {
       // True if this was a fallback window (now closing); false tells the page

@@ -25,6 +25,8 @@ export type ToBackground =
    * window, close it. Resolves false when it isn't one.
    */
   | { type: 'peek:window-escape' }
+  /** From a page shown in a peek: the colour it paints, for the next peek of its site to start on. */
+  | { type: 'peek:surface'; color: string }
   /** Save a settings change. The background is the only writer. */
   | { type: 'settings:update'; patch: Partial<Settings> };
 
@@ -41,7 +43,9 @@ export function sendToBackground<T = unknown>(message: ToBackground): Promise<T>
 
 export const PEEK_PAGE_PATH = '/peek.html';
 
-export function peekPageUrl(url: string, peekId: string) {
+/** `surface`: the colour to show while the page loads (see utils/surfaces.ts). */
+export function peekPageUrl(url: string, peekId: string, surface: string | null) {
   const params = new URLSearchParams({ u: url, id: peekId });
+  if (surface) params.set('bg', surface);
   return `${browser.runtime.getURL(PEEK_PAGE_PATH)}?${params}`;
 }
