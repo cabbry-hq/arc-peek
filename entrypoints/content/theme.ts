@@ -39,12 +39,13 @@ const MID_GREY = { min: 0.12, max: 0.36 };
  * the page inert, and inert elements drop out of hit testing.
  */
 export function schemeBehindSheet({ width, height }: Pick<Settings, 'width' | 'height'>): Scheme {
-  // Mirrors .stage in style.css: centred, at most the viewport less a 64px
-  // gutter on each side and 24px of height.
+  // Mirrors .stage in style.css: centred, at most the viewport less a 72px
+  // gutter on each side and 40px of height. (The page's scrollbar is locked
+  // away while a peek is open, so the dialog is the whole viewport.)
   const vw = innerWidth;
   const vh = innerHeight;
-  const w = Math.min((width / 100) * vw, vw - 128);
-  const h = Math.min((height / 100) * vh, vh - 24);
+  const w = Math.min((width / 100) * vw, vw - 144);
+  const h = Math.min((height / 100) * vh, vh - 40);
   const sheet = new DOMRect((vw - w) / 2, (vh - h) / 2, w, h);
   // Points on the 8px frame, plus one in the column of buttons to the right.
   const points = ring(sheet, 4);

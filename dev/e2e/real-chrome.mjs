@@ -238,7 +238,10 @@ async function runHosts() {
         // 5. A short click is still just a click: no peek, no ring left behind.
         await click(tab, link.x, link.y);
         await sleep(1000);
-        row.plainClickNoPeek = (await openPeeks(tab).catch(() => 0)) === 0;
+        // The click navigates, so the first read may land mid-navigation: ask
+        // again once it settles. Two failed reads leave it unknown (a failure).
+        const peeksAfterClick = await openPeeks(tab).catch(() => sleep(1500).then(() => openPeeks(tab)).catch(() => null));
+        row.plainClickNoPeek = peeksAfterClick == null ? null : peeksAfterClick === 0;
       }
     } catch (error) {
       row.result = 'error: ' + error.message.split('\n')[0];
