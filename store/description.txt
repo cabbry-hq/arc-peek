@@ -1,0 +1,21 @@
+Arc Peek opens a link in a sheet over the page you're reading, like Peek in the Arc browser. Read it, then press Esc or click outside the sheet to get back to where you were.
+
+Ways to open a peek
+• Shift+click a link (or Alt+click, if you choose it in settings)
+• Click and hold a link until it fills
+• Right-click a link or an image and choose "Peek link"
+• Press Alt+Shift+P with the pointer over a link
+
+In the peek
+• Drag the edges to resize it. The size is remembered.
+• Links you click inside the peek open in the peek.
+• Open the page in a new tab or in its own window from the buttons at the top.
+
+Settings
+Click the toolbar icon to choose how peeks open, how long a hold takes and what it looks like, the size of the peek, the animation (slide up, or grow out of the link) and the background behind it (blur, dim or none).
+
+Sites that can't be shown in a peek
+Most sites load in the peek. A few still refuse, such as some sign-in and banking pages. Those open in a small window instead, or show a message if you prefer.
+
+Privacy
+Arc Peek has no account, no analytics and no tracking. Your settings sync through Chrome. To stop a dark site flashing white when it opens, Arc Peek remembers the background colour of sites you've peeked, on your device only and never from incognito windows. Nothing is sent anywhere.

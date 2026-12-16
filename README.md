@@ -31,3 +31,14 @@ The build was last checked on Linux x64 with Node 24.23 and pnpm 12.11.
 - `entrypoints/options/`: the settings page (React).
 - `dev/`: test pages and end-to-end checks (`dev/e2e/README.md`).
 - `store/`: store listing images and the scripts that make them.
+
+## Release
+
+Raise `version` in `package.json` on `main`, and `.github/workflows/release.yml`
+zips the extension and sends it to the Chrome Web Store for review, then tags
+`v<version>`. Firefox Add-ons is wired up too but stays off until the
+repository variable `FIREFOX_RELEASE` is `true`. The workflow's header lists the
+secrets it needs.
+
+The store listing's text is in `store/description.txt` and its images in
+`store/out/` (see `store/README.md`). The privacy policy is `PRIVACY.md`.
