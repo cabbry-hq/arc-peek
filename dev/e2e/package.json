@@ -1,0 +1,16 @@
+{
+  "name": "arc-peek-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end checks for the built extension (not part of the extension build).",
+  "scripts": {
+    "targets": "node targets.mjs",
+    "hosts": "node hosts.mjs",
+    "ui": "node ui.mjs",
+    "fallback": "node fallback.mjs",
+    "real": "node real-chrome.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

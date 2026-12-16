@@ -1,0 +1,185 @@
+# Ships the extension when package.json's version goes up on main: builds the Chrome and Firefox
+# zips, sends each to its store for review, then tags v<version>. Adapted from Pebble's.
+#
+# Each store keeps its own mark: once a store has taken a version, its job tags v<version>-chrome or
+# v<version>-firefox on the commit that zip was built from. A run sends a version only to the stores
+# without that mark, so when one store failed, "Re-run failed jobs" (or a new run by hand, after a
+# fix) sends it to that store alone. v<version> is tagged once every store that's on has it, and a
+# version with that tag is never sent again. If a store took a version but its mark wasn't pushed,
+# push the mark by hand on the commit that was sent (git push origin <sha>:refs/tags/…).
+#
+# Firefox is off until the repository variable FIREFOX_RELEASE is "true" (Settings → Secrets and
+# variables → Actions → Variables). Mozilla's policy on relaxing security headers is still open.
+#
+# Only main ships. Run by hand (Actions → Release → Run workflow), it's a trial that checks and
+# zips the branch chosen and keeps the zips as the run's artifacts, unless "publish" is ticked,
+# which on main sends the version to the stores that don't have it yet.
+#
+# Secrets:
+#   CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL, CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: a Google Cloud service
+#     account added under Account → Service accounts in the Chrome Web Store dashboard;
+#   CHROME_EXTENSION_ID (cemmifilbjnnfldldefdakgljjloajhb), CHROME_PUBLISHER_ID;
+#   FIREFOX_JWT_ISSUER, FIREFOX_JWT_SECRET: addons.mozilla.org → Tools → Manage API Keys.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Send the version to the stores that don't have it (main only; unticked, a trial)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      chrome: ${{ steps.version.outputs.chrome }}
+      firefox: ${{ steps.version.outputs.firefox }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: What each store still needs
+        id: version
+        env:
+          PUBLISH_INPUT: ${{ inputs.publish }}
+          FIREFOX_RELEASE: ${{ vars.FIREFOX_RELEASE }}
+        run: |
+          v="$(node -p 'require("./package.json").version')"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          trial=false
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$PUBLISH_INPUT" != true ]; then trial=true; fi
+          if [ "$trial" = false ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::only main ships; this run is on $GITHUB_REF (untick publish for a trial)"; exit 1
+          fi
+          has() { git ls-remote --exit-code --tags origin "refs/tags/$1" > /dev/null; }
+          chrome=false firefox=false tag=false
+          if [ "$trial" = true ]; then
+            echo "::notice::a trial of $v: zipped, and sent to no store"
+          elif has "v$v"; then
+            echo "::notice::v$v is out already: nothing to ship"
+          else
+            tag=true
+            if has "v$v-chrome"; then echo "::notice::the Chrome Web Store has $v already"; else chrome=true; fi
+            if [ "$FIREFOX_RELEASE" != true ]; then echo "::notice::Firefox is off (vars.FIREFOX_RELEASE)"
+            elif has "v$v-firefox"; then echo "::notice::Firefox Add-ons has $v already"
+            else firefox=true; fi
+          fi
+          { echo "chrome=$chrome"; echo "firefox=$firefox"; echo "tag=$tag"; } >> "$GITHUB_OUTPUT"
+          if [ "$trial" = true ] || [ "$chrome" = true ] || [ "$firefox" = true ]; then echo "zip=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: pnpm/action-setup@v6
+        if: steps.version.outputs.zip == 'true'
+      - uses: actions/setup-node@v7
+        if: steps.version.outputs.zip == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: steps.version.outputs.zip == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.version.outputs.zip == 'true'
+        run: pnpm compile
+
+      - name: Zip for Chrome and Firefox
+        if: steps.version.outputs.zip == 'true'
+        run: |
+          pnpm zip
+          pnpm zip:firefox
+
+      - uses: actions/upload-artifact@v7
+        if: steps.version.outputs.zip == 'true'
+        with:
+          name: zips
+          path: .output/*.zip
+          # .output starts with a dot, which upload-artifact leaves out unless told.
+          include-hidden-files: true
+          if-no-files-found: error
+
+  chrome:
+    needs: build
+    if: needs.build.outputs.chrome == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: zips
+      - name: Send to the Chrome Web Store
+        env:
+          CHROME_API_VERSION: v2
+          CHROME_ZIP: arc-peek-${{ needs.build.outputs.version }}-chrome.zip
+          CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL: ${{ secrets.CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL }}
+          CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY }}
+        run: npx -y publish-browser-extension@6.2.0
+      - name: Mark the version as in the Chrome Web Store
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}-chrome
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" > /dev/null
+
+  firefox:
+    needs: build
+    if: needs.build.outputs.firefox == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: zips
+      - name: Send to Firefox Add-ons
+        env:
+          FIREFOX_ZIP: arc-peek-${{ needs.build.outputs.version }}-firefox.zip
+          FIREFOX_SOURCES_ZIP: arc-peek-${{ needs.build.outputs.version }}-sources.zip
+          FIREFOX_EXTENSION_ID: arc-peek@cabbry.com
+          FIREFOX_CHANNEL: listed
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+        run: npx -y publish-browser-extension@6.2.0
+      - name: Mark the version as in Firefox Add-ons
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}-firefox
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" > /dev/null
+
+  tag:
+    needs: [build, chrome, firefox]
+    # A store skipped here had the version already, or is off.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.build.result == 'success' && needs.build.outputs.tag == 'true' &&
+      (needs.chrome.result == 'success' || needs.chrome.result == 'skipped') &&
+      (needs.firefox.result == 'success' || needs.firefox.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the version every store that's on has
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.build.outputs.version }}
+          FIREFOX_RELEASE: ${{ vars.FIREFOX_RELEASE }}
+        run: |
+          stores=chrome
+          [ "$FIREFOX_RELEASE" = true ] && stores="chrome firefox"
+          for store in $stores; do
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$V-$store" > /dev/null ||
+              { echo "::error::v$V-$store is missing"; exit 1; }
+          done
+          # Each store's own tag names the commit its zip came from; this one, the run that finished.
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$V" -f "sha=$GITHUB_SHA" > /dev/null

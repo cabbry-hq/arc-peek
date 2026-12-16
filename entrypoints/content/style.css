@@ -1,0 +1,270 @@
+/* Lives inside each peek's shadow root (cssInjectionMode: "ui"), so nothing
+   here can leak into the page and the page's CSS can't reach in. */
+
+dialog.peek {
+  --gutter: 72px; /* room for the frame and the action buttons beside the panel */
+  --radius: 12px;
+  /* The frame: a thick rim around the sheet, a soft grey that sets the white
+     page apart on any site (a little of the blurred page shows through), with
+     a hairline edge outside. */
+  --frame: 8px;
+  --frame-fill: light-dark(rgb(233 235 239 / 0.92), rgb(64 65 70 / 0.82));
+  --frame-edge: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
+  --button-bg: light-dark(#fff, #2b2c2f);
+  --button-hover: light-dark(#ececec, #3a3b3f);
+  --button-fg: light-dark(#3c4043, #e3e3e3);
+
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  outline: none;
+  overscroll-behavior: contain;
+  color-scheme: light;
+  font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+/* Light or dark from the page behind the sheet (theme.ts), which flips every
+   light-dark() here. A rule, not an inline color-scheme: the build lowers
+   light-dark() to variables that only color-scheme rules in CSS switch. */
+dialog.peek[data-scheme='dark'] {
+  color-scheme: dark;
+}
+
+/* Backdrop styles. The blur comes in only once the sheet has nearly landed
+   ([data-settled], set at 55% of the open): any backdrop-filter under a
+   moving sheet makes the compositor re-blur the page every frame, which took
+   the slide down to 15-20 fps. Early on, the sheet passes over a plain tint;
+   as it settles, the page behind pulls out of focus. Closing is instant, so
+   there is no way back to animate. */
+dialog.peek::backdrop {
+  background: rgb(255 255 255 / 0.02);
+}
+dialog.peek[data-backdrop='dim']::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+dialog.peek[data-backdrop='none']::backdrop {
+  background: transparent;
+}
+dialog.peek[data-settled]::backdrop {
+  backdrop-filter: blur(20px);
+  transition: backdrop-filter 260ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+dialog.peek[data-settled][data-backdrop='dim']::backdrop {
+  backdrop-filter: blur(6px);
+}
+dialog.peek[data-settled][data-backdrop='none']::backdrop {
+  backdrop-filter: none;
+}
+/* Forced colors drop box-shadows, and with them the frame: keep an edge. */
+@media (forced-colors: active) {
+  .panel {
+    outline: 1px solid CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.peek[data-settled]::backdrop {
+    transition: none;
+  }
+}
+.stage {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  /* 100% is the dialog, which (unlike 100vw) leaves out a classic scrollbar. */
+  width: min(calc(var(--peek-w, 88) * 1vw), calc(100% - 2 * var(--gutter)));
+  height: min(calc(var(--peek-h, 94) * 1dvh), calc(100% - 40px));
+  will-change: transform;
+}
+/* The frame is a box-shadow, which takes no clicks. This gives it a body, so a
+   click on the rim isn't a click on the backdrop (which closes the peek). */
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--frame) + 1px));
+  border-radius: calc(var(--radius) + var(--frame) + 1px);
+}
+
+.panel {
+  /* The blocked message's surface, matched to the frame. */
+  --surface: light-dark(#fff, #1c1c1e);
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  overflow: hidden;
+  /* While the page loads: the colour that site painted last time (set from
+     peek-view.ts, as is peek.html's), else white, as most sites are. */
+  background: var(--page-surface, #fff);
+  box-shadow:
+    0 0 0 var(--frame) var(--frame-fill),
+    0 0 0 calc(var(--frame) + 1px) var(--frame-edge),
+    rgb(17 17 26 / 0.08) 0 8px 24px,
+    rgb(17 17 26 / 0.12) 0 24px 64px;
+}
+/* Once the page is showing, the surface goes: behind the page's own pixels it
+   only leaked through the anti-aliased rounded corners as a pale fringe. */
+.panel[data-loaded] {
+  background: transparent;
+}
+/* A hairline above the page, so the sheet has a crisp edge on any site:
+   dark on light, a faint light rim on dark. */
+.panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.12));
+  pointer-events: none;
+}
+
+.frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+.frame[hidden] {
+  display: none;
+}
+
+/* While resizing, the iframe would swallow pointer events. */
+dialog.resizing .frame {
+  pointer-events: none;
+}
+dialog.resizing {
+  user-select: none;
+}
+
+/* Resize handles: invisible strips over the frame, reaching 3px into the panel. */
+.handle {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+.handle-left,
+.handle-right {
+  top: var(--radius);
+  bottom: var(--radius);
+  width: calc(var(--frame) + 4px);
+  cursor: ew-resize;
+}
+.handle-left {
+  left: calc(-1 * var(--frame) - 1px);
+}
+.handle-right {
+  right: calc(-1 * var(--frame) - 1px);
+}
+.handle-bottom {
+  left: var(--radius);
+  right: var(--radius);
+  bottom: calc(-1 * var(--frame) - 1px);
+  height: calc(var(--frame) + 4px);
+  cursor: ns-resize;
+}
+.handle-corner {
+  /* Mostly outside the panel, clear of the page's own scrollbar. */
+  right: -10px;
+  bottom: -10px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+.actions {
+  position: absolute;
+  top: 48px;
+  left: calc(100% + var(--frame) + 14px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+button.icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--button-bg);
+  color: var(--button-fg);
+  cursor: pointer;
+  box-shadow:
+    rgb(50 50 93 / 0.25) 0 6px 12px -2px,
+    rgb(0 0 0 / 0.3) 0 3px 7px -3px;
+  transition:
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+button.icon svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+button.icon:active {
+  transform: scale(0.94);
+}
+@media (hover: hover) {
+  button.icon:hover {
+    background: var(--button-hover);
+  }
+}
+button:focus-visible {
+  outline: 2px solid #3d9bff;
+  outline-offset: 2px;
+}
+
+/* Shown when a site refuses to be embedded and the fallback is "message". */
+.blocked {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  padding: 24px;
+  text-align: center;
+  background: var(--surface);
+  color: light-dark(#202124, #e3e3e3);
+}
+.blocked[hidden] {
+  display: none;
+}
+.blocked-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.blocked-host {
+  margin: 0 0 12px;
+  color: light-dark(#5f6368, #9aa0a6);
+}
+.blocked-actions {
+  display: flex;
+  gap: 8px;
+}
+button.pill {
+  padding: 8px 14px;
+  border: 1px solid light-dark(#dadce0, #5f6368);
+  border-radius: 999px;
+  background: var(--surface);
+  /* The accent's hue, dark enough for text on white. */
+  color: light-dark(#1769d6, #7cc0ff);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.pill:hover {
+    background: light-dark(#f1f5fe, #2a2f3a);
+  }
+}

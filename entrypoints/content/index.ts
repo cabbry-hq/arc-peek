@@ -1,0 +1,378 @@
+import './style.css';
+import type { ContentScriptContext } from '#imports';
+import { imageFromEvent, linkFromEvent, toPeekableUrl } from '@/utils/links';
+import { DIRECT_PEEK_ATTR, sendToBackground, type ToContent } from '@/utils/messages';
+import { getSettings, watchSettings, type Settings } from '@/utils/settings';
+import { watchHolds } from './hold';
+import { PeekView } from './peek-view';
+import { reportPageSurface } from './theme';
+
+export default defineContentScript({
+  matches: ['<all_urls>'],
+  allFrames: true,
+  // Also run in about:blank / srcdoc / blob: frames, so Escape works wherever
+  // focus is inside a previewed page.
+  matchAboutBlank: true,
+  matchOriginAsFallback: true,
+  runAt: 'document_start',
+  cssInjectionMode: 'ui',
+
+  async main(ctx) {
+    const isTop = window === window.top;
+    /** This frame is (inside) a page shown in a peek. Known shortly after start. */
+    let insidePeek = false;
+    void peekDepth(isTop).then((depth) => {
+      if (depth == null || !ctx.isValid) return;
+      insidePeek = true;
+      if (depth === 0) watchPeekedPage(ctx);
+    });
+    let settings: Settings | null = null;
+    void getSettings().then((value) => (settings = value));
+
+    const peeks = isTop ? createPeekStack(ctx, () => settings) : null;
+    ctx.onInvalidated(
+      watchSettings((value) => {
+        settings = value;
+        peeks?.applySettings(value);
+      }),
+    );
+
+    /**
+     * Open from this frame: directly in the top frame, relayed from sub-frames.
+     * `instant` for keyboard triggers: something you call up with a key shows
+     * up at once, like a command palette, with no animation to wait through.
+     */
+    const peek = (url: string, originEl: Element | null, { instant = false } = {}) => {
+      if (peeks) void peeks.open(url, originEl?.getBoundingClientRect() ?? null, { instant });
+      else void sendToBackground({ type: 'peek:relay-open', url, instant });
+    };
+
+    // No peeks from inside a peek: links there behave like ordinary links
+    // (a click navigates within the peek), so none of the triggers below apply.
+    const triggersOn = () => !insidePeek;
+
+    // ---- Trigger: modifier + click --------------------------------------
+    const modifierHeld = (e: MouseEvent) => {
+      if (!triggersOn() || !settings?.modifierClick || e.ctrlKey || e.metaKey) return false;
+      return settings.clickModifier === 'alt' ? e.altKey && !e.shiftKey : e.shiftKey && !e.altKey;
+    };
+    // Capture phase on window: we run before the site's own handlers, so sites
+    // that stop propagation (Facebook, Gmail, ...) can't swallow the click.
+    // `isTrusted` everywhere: a page must not be able to open a peek (and so
+    // switch on the header rule for its tab) by dispatching fake events.
+    ctx.addEventListener(window, 'click', (event) => {
+      if (!event.isTrusted || event.button !== 0 || !modifierHeld(event)) return;
+      const url = linkFromEvent(event);
+      if (!url) return;
+      event.preventDefault(); // Shift opens a window, Alt downloads
+      event.stopImmediatePropagation();
+      peek(url, originElement(event));
+    }, { capture: true });
+    // Shift+mousedown would otherwise extend the text selection.
+    ctx.addEventListener(window, 'mousedown', (event) => {
+      if (event.isTrusted && event.button === 0 && modifierHeld(event) && linkFromEvent(event)) {
+        event.preventDefault();
+      }
+    }, { capture: true });
+
+    // ---- Trigger: click and hold a link or an image ----------------------
+    watchHolds(ctx, {
+      duration: () => (triggersOn() && settings?.holdToPeek ? settings.holdDuration : null),
+      style: () => settings?.holdStyle ?? 'fill',
+      resolve: (event) => {
+        const image = imageFromEvent(event);
+        // A linked image peeks its link; a bare image peeks the image itself.
+        const url = linkFromEvent(event) ?? (image ? toPeekableUrl(image.currentSrc || image.src) : null);
+        const el = url ? originElement(event) : null;
+        return url && el ? { url, el } : null;
+      },
+      onComplete: ({ url, el }) => peek(url, el),
+    });
+
+    // ---- Trigger: keyboard shortcut on the hovered link -----------------
+    let hovered: { url: string; el: Element } | null = null;
+    ctx.addEventListener(window, 'pointerover', (event) => {
+      const url = triggersOn() ? linkFromEvent(event) : null;
+      const el = url ? originElement(event) : null;
+      hovered = url && el ? { url, el } : null;
+    }, { capture: true, passive: true });
+    ctx.addEventListener(window, 'pointerout', (event) => {
+      if (!event.relatedTarget) hovered = null; // pointer left this frame
+    });
+
+    // ---- Escape ---------------------------------------------------------
+    // Escape always closes the peek, even when the site also handles Escape:
+    // many sites call preventDefault on every Escape, which made it unreliable.
+    /** Cleared once the background says this tab isn't a fallback peek window. */
+    let mayBePeekWindow = isTop;
+    let escapeUpAfterClose = 0;
+    ctx.addEventListener(window, 'keydown', (event) => {
+      if (!event.isTrusted || event.key !== 'Escape' || event.isComposing) return;
+      if (insidePeek) {
+        void sendToBackground({ type: 'peek:escape' });
+      } else if (peeks && peeks.count() > 0) {
+        // Ours, not the page's: the page behind shouldn't also close a menu.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void peeks.closeTop();
+        escapeUpAfterClose = Date.now();
+      } else if (mayBePeekWindow) {
+        // The background closes this window if it is a fallback peek. Asked
+        // once per page: a "no" holds for the page's lifetime.
+        void sendToBackground<boolean>({ type: 'peek:window-escape' }).then(
+          (closed) => (mayBePeekWindow = closed),
+          () => {},
+        );
+      }
+    }, { capture: true });
+
+    ctx.addEventListener(window, 'keyup', (event) => {
+      if (event.key !== 'Escape' || Date.now() - escapeUpAfterClose > 1000) return;
+      escapeUpAfterClose = 0;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true });
+
+    // ---- Messages from the background -----------------------------------
+    const onMessage = (message: ToContent) => {
+      if (!ctx.isValid) return;
+      switch (message.type) {
+        case 'peek:hovered':
+          if (hovered?.el.isConnected) peek(hovered.url, hovered.el, { instant: true });
+          break;
+        case 'peek:open':
+          if (peeks && /^https?:\/\//i.test(message.url)) void peeks.open(message.url, null, { instant: message.instant });
+          break;
+        case 'peek:close-top':
+          // Only Esc sends this. The peek is gone before the key comes back up,
+          // so that keyup lands on the page: swallow it, in case the page acts
+          // on Escape's keyup.
+          void peeks?.closeTop();
+          escapeUpAfterClose = Date.now();
+          break;
+        case 'peek:blocked':
+          void peeks?.handleBlocked(message.peekId, message.url);
+          break;
+        case 'peek:dismiss':
+          void peeks?.dismiss(message.peekId);
+          break;
+        case 'peek:retry':
+          peeks?.retry(message.peekId);
+          break;
+      }
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(onMessage));
+  },
+});
+
+/**
+ * How deep inside a peek this frame is: 0 for the page a peek shows, 1 for a
+ * frame in that page, and so on; null outside peeks. A direct peek (no peek
+ * page, see PeekView.direct) marks its iframe. Otherwise Chrome lists the
+ * frame's ancestors in location.ancestorOrigins. In Firefox the peek page
+ * hides itself there (see peek/main.ts), so the background works it out from
+ * the tab's frame tree.
+ */
+async function peekDepth(isTop: boolean): Promise<number | null> {
+  if (isTop) return null;
+  const direct = directPeekDepth();
+  if (direct != null) return direct;
+  const ancestors = location.ancestorOrigins;
+  if (import.meta.env.FIREFOX || !ancestors) {
+    return sendToBackground<number | null>({ type: 'peek:depth' }).catch(() => null);
+  }
+  const peekOrigin = new URL(browser.runtime.getURL('/')).origin;
+  const depth = Array.from(ancestors).indexOf(peekOrigin);
+  return depth === -1 ? null : depth;
+}
+
+/**
+ * Walks up through same-origin parents to the iframe of a direct peek. A
+ * cross-origin frame inside the peeked page stops the walk: it can't see its
+ * parent's frameElement (Firefox's background check still finds it).
+ */
+function directPeekDepth(): number | null {
+  let win: Window = window;
+  for (let depth = 0; depth < 32 && win !== win.top; depth++) {
+    let element: Element | null;
+    try {
+      element = win.frameElement;
+    } catch {
+      return null;
+    }
+    if (!element) return null;
+    if (element.hasAttribute(DIRECT_PEEK_ATTR)) return depth;
+    win = win.parent;
+  }
+  return null;
+}
+
+/** For the page a peek shows (not the frames inside it). */
+function watchPeekedPage(ctx: ContentScriptContext) {
+  // ---- Frame-busting pages ----------------------------------------------
+  // Some sites keep <body> hidden unless they are the top window, so the
+  // header rule lets them load but they show nothing. Report it so the
+  // background can move the peek into a window.
+  const checkLater = () => ctx.setTimeout(() => {
+    if (looksHidden()) void sendToBackground({ type: 'peek:frame-blank' });
+  }, 2500);
+  if (document.readyState === 'complete') checkLater();
+  else ctx.addEventListener(window, 'load', checkLater);
+
+  // The page shown in a peek tells the next peek of its site what to start on.
+  reportPageSurface(ctx);
+}
+
+function looksHidden() {
+  return [document.documentElement, document.body].some((el) => {
+    if (!el) return false;
+    const style = getComputedStyle(el);
+    return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+  });
+}
+
+/** The link or image the gesture started on, used to animate from it. */
+function originElement(event: Event): Element | null {
+  for (const node of event.composedPath()) {
+    if (node instanceof Element && ['a', 'area', 'img'].includes(node.localName)) return node;
+  }
+  return null;
+}
+
+/** Peeks live in the top frame, one at a time (the list may also hold one still closing). */
+function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings | null) {
+  const stack: PeekView[] = [];
+  let scrollLock: (() => void) | null = null;
+
+  const onClosed = (view: PeekView) => {
+    const index = stack.indexOf(view);
+    if (index !== -1) stack.splice(index, 1);
+    // The background drops the header rule only if this peek installed it.
+    void sendToBackground({ type: 'peek:release', peekId: view.id }).catch(() => {});
+    if (stack.length === 0) {
+      observer.disconnect();
+      scrollLock?.();
+      scrollLock = null;
+    }
+  };
+
+  const closeAll = () => {
+    for (const view of [...stack]) void view.close();
+  };
+  ctx.onInvalidated(closeAll);
+  // Leaving the page (or entering the back/forward cache): the background
+  // drops the tab's header rule on navigation, so don't come back to a peek.
+  ctx.addEventListener(window, 'pagehide', closeAll);
+  // Some apps wipe foreign elements from <html>. A peek removed that way must
+  // still be closed, or the scroll lock and header rule would stay behind.
+  const observer = new MutationObserver(() => {
+    for (const view of stack) if (!view.isAttached) void view.close();
+  });
+  ctx.onInvalidated(() => observer.disconnect());
+
+  // A peeked page on the host's own origin can run a frame-buster
+  // (`top.location = self.location`) and take over the tab: Chrome blocks that
+  // only for cross-origin frames. So while a peek is open, the tab navigates
+  // only when the user asked for it (a click on a target=_top link still works).
+  const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+  navigation?.addEventListener('navigate', (event) => {
+    const nav = event as Event & {
+      userInitiated: boolean;
+      hashChange: boolean;
+      navigationType: string;
+      destination: { sameDocument: boolean };
+    };
+    if (stack.length === 0 || !nav.cancelable || nav.userInitiated) return;
+    // pushState / replaceState (SPA routers) don't leave the page.
+    if (nav.hashChange || nav.destination.sameDocument) return;
+    if (nav.navigationType === 'traverse' || nav.navigationType === 'reload') return;
+    nav.preventDefault();
+  }, { signal: ctx.signal });
+
+  const stackApi = {
+    count: () => stack.length,
+
+    async open(url: string, originRect: DOMRect | null, { instant = false } = {}) {
+      const settings = getSettings();
+      // One peek at a time. This also covers the context menu and the shortcut
+      // used inside a peek, which reach the top frame through the background.
+      if (!settings || stack.length > 0) return;
+      if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
+      scrollLock ??= lockScroll();
+      const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
+      const view = new PeekView({ ctx, url, originRect, instant, settings, onClosed, onRefused });
+      stack.push(view); // before mounting, so a quick second trigger is ignored
+      try {
+        await view.mount();
+      } catch (error) {
+        console.error('[Arc Peek] could not open peek', error);
+        await view.close();
+        await sendToBackground({ type: 'peek:open-window', url });
+      }
+    },
+
+    closeTop() {
+      return stack.at(-1)?.close();
+    },
+
+    retry(peekId: string) {
+      stack.find((v) => v.id === peekId)?.reload();
+    },
+
+    /** Closes the peek without a window: its page was handled elsewhere. */
+    dismiss(peekId: string) {
+      return stack.find((v) => v.id === peekId)?.close();
+    },
+
+    /** `url` is the page that failed, which may differ from the link that was peeked. */
+    async handleBlocked(peekId: string, url: string) {
+      const view = stack.find((v) => v.id === peekId);
+      const settings = getSettings();
+      if (!view || !settings) return;
+      if (settings.blockedFallback === 'message') {
+        view.showBlocked(url);
+        return;
+      }
+      await view.close();
+      await sendToBackground({ type: 'peek:open-window', url });
+    },
+
+    applySettings(settings: Settings) {
+      for (const view of stack) view.applySettings(settings);
+    },
+  };
+  return stackApi;
+}
+
+/**
+ * Stop the page behind the peek from scrolling; returns the undo function.
+ * Where the page shows a classic scrollbar (Windows, Linux), hiding the
+ * overflow takes that scrollbar away and the page re-lays out 15px wider
+ * just as the sheet starts to move. A stable gutter keeps its width.
+ */
+function lockScroll() {
+  const root = document.documentElement;
+  // <html> holds the page's scroll. Hiding <body>'s overflow as well made it
+  // clip to the viewport, which threw pages like Wikipedia and GitHub back to
+  // the top. Only lock <body> where it is the page's own scroller.
+  const body = document.body as HTMLElement | null;
+  const bodyScrolls = !!body && /auto|scroll/.test(getComputedStyle(body).overflowY);
+  const targets = bodyScrolls ? [root, body] : [root];
+  // Save the longhands with their priority: a page that set overflow-x alone,
+  // or with !important, gets exactly that back.
+  const props = ['overflow-x', 'overflow-y'];
+  const saved = targets.map((el) =>
+    props.map((prop) => [prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)] as const),
+  );
+  const gutter = [root.style.getPropertyValue('scrollbar-gutter'), root.style.getPropertyPriority('scrollbar-gutter')] as const;
+  const hasScrollbar = innerWidth - root.clientWidth > 0;
+  if (hasScrollbar) root.style.setProperty('scrollbar-gutter', 'stable', 'important');
+  for (const el of targets) el.style.setProperty('overflow', 'hidden', 'important');
+  return () => {
+    targets.forEach((el, i) => {
+      for (const [prop, value, priority] of saved[i]!) el.style.setProperty(prop, value, priority);
+    });
+    if (hasScrollbar) root.style.setProperty('scrollbar-gutter', gutter[0], gutter[1]);
+  };
+}
