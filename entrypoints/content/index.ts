@@ -1,7 +1,7 @@
 import './style.css';
 import type { ContentScriptContext } from '#imports';
 import { imageFromEvent, linkFromEvent, toPeekableUrl } from '@/utils/links';
-import { sendToBackground, type ToContent } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, sendToBackground, type ToContent } from '@/utils/messages';
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { PeekView } from './peek-view';
@@ -156,6 +156,9 @@ export default defineContentScript({
         case 'peek:dismiss':
           void peeks?.dismiss(message.peekId);
           break;
+        case 'peek:retry':
+          peeks?.retry(message.peekId);
+          break;
       }
     };
     browser.runtime.onMessage.addListener(onMessage);
@@ -165,13 +168,16 @@ export default defineContentScript({
 
 /**
  * How deep inside a peek this frame is: 0 for the page a peek shows, 1 for a
- * frame in that page, and so on; null outside peeks. Chrome lists the frame's
- * ancestors in location.ancestorOrigins. In Firefox the peek page hides itself
- * there (see peek/main.ts), so the background works it out from the tab's
- * frame tree.
+ * frame in that page, and so on; null outside peeks. A direct peek (no peek
+ * page, see PeekView.direct) marks its iframe. Otherwise Chrome lists the
+ * frame's ancestors in location.ancestorOrigins. In Firefox the peek page
+ * hides itself there (see peek/main.ts), so the background works it out from
+ * the tab's frame tree.
  */
 async function peekDepth(isTop: boolean): Promise<number | null> {
   if (isTop) return null;
+  const direct = directPeekDepth();
+  if (direct != null) return direct;
   const ancestors = location.ancestorOrigins;
   if (import.meta.env.FIREFOX || !ancestors) {
     return sendToBackground<number | null>({ type: 'peek:depth' }).catch(() => null);
@@ -179,6 +185,27 @@ async function peekDepth(isTop: boolean): Promise<number | null> {
   const peekOrigin = new URL(browser.runtime.getURL('/')).origin;
   const depth = Array.from(ancestors).indexOf(peekOrigin);
   return depth === -1 ? null : depth;
+}
+
+/**
+ * Walks up through same-origin parents to the iframe of a direct peek. A
+ * cross-origin frame inside the peeked page stops the walk: it can't see its
+ * parent's frameElement (Firefox's background check still finds it).
+ */
+function directPeekDepth(): number | null {
+  let win: Window = window;
+  for (let depth = 0; depth < 32 && win !== win.top; depth++) {
+    let element: Element | null;
+    try {
+      element = win.frameElement;
+    } catch {
+      return null;
+    }
+    if (!element) return null;
+    if (element.hasAttribute(DIRECT_PEEK_ATTR)) return depth;
+    win = win.parent;
+  }
+  return null;
 }
 
 /** For the page a peek shows (not the frames inside it). */
@@ -287,6 +314,10 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
 
     closeTop() {
       return stack.at(-1)?.close();
+    },
+
+    retry(peekId: string) {
+      stack.find((v) => v.id === peekId)?.reload();
     },
 
     /** Closes the peek without a window: its page was handled elsewhere. */

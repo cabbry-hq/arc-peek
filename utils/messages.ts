@@ -3,10 +3,10 @@ import type { Settings } from './settings';
 /** Messages sent from content scripts and extension pages to the background. */
 export type ToBackground =
   /**
-   * Peek `peekId` is about to load: let frames in this tab ignore anti-framing
-   * headers. Resolves false if that failed.
+   * Peek `peekId` is about to load `url`: let frames in this tab ignore
+   * anti-framing headers. Resolves false if that failed.
    */
-  | { type: 'peek:prepare'; peekId: string }
+  | { type: 'peek:prepare'; peekId: string; url: string }
   /** Peek `peekId` has closed. */
   | { type: 'peek:release'; peekId: string }
   /** A link was triggered in a sub-frame; open it from the tab's top frame. */
@@ -42,7 +42,9 @@ export type ToContent =
   | { type: 'peek:blocked'; peekId: string; url: string }
   | { type: 'peek:hovered' }
   /** The peek's page was handled elsewhere (a download, a mailto: link): close it quietly. */
-  | { type: 'peek:dismiss'; peekId: string };
+  | { type: 'peek:dismiss'; peekId: string }
+  /** The site refused once, maybe from a stale copy its service worker kept: load it again. */
+  | { type: 'peek:retry'; peekId: string };
 
 export function sendToBackground<T = unknown>(message: ToBackground): Promise<T> {
   return browser.runtime.sendMessage(message);
@@ -50,9 +52,20 @@ export function sendToBackground<T = unknown>(message: ToBackground): Promise<T>
 
 export const PEEK_PAGE_PATH = '/peek.html';
 
-/** `surface`: the colour to show while the page loads (see utils/surfaces.ts). */
-export function peekPageUrl(url: string, peekId: string, surface: string | null) {
+/**
+ * Marks the iframe of a peek that shows the site directly. The page inside
+ * reads it through window.frameElement to know it is in a peek.
+ */
+export const DIRECT_PEEK_ATTR = 'data-arc-peek';
+
+/**
+ * `surface`: the colour to show while the page loads (see utils/surfaces.ts).
+ * `direct`: the peek page only stands in until the peek's frame is pointed at
+ * the site itself (see PeekView.direct).
+ */
+export function peekPageUrl(url: string, peekId: string, surface: string | null, direct = false) {
   const params = new URLSearchParams({ u: url, id: peekId });
   if (surface) params.set('bg', surface);
+  if (direct) params.set('direct', '1');
   return `${browser.runtime.getURL(PEEK_PAGE_PATH)}?${params}`;
 }

@@ -1,5 +1,5 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
-import { peekPageUrl, sendToBackground } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
 import { schemeBehindSheet } from './theme';
@@ -45,6 +45,15 @@ interface PeekViewOptions {
 export class PeekView {
   readonly id = crypto.randomUUID();
   readonly url: string;
+  /**
+   * A link to this page's own origin is shown in the peek's frame directly.
+   * Through the peek page, the extension in between makes the frame a
+   * cross-site context, so the site's SameSite cookies stay behind and
+   * logged-in apps (x.com) fail. The page's own CSP can't stop a frame of its
+   * own origin unless it leaves out 'self', and then the peek falls back like
+   * any refused page.
+   */
+  readonly direct: boolean;
 
   private ui?: Awaited<ReturnType<typeof createShadowRootUi<void>>>;
   private dialog!: HTMLDialogElement;
@@ -61,6 +70,7 @@ export class PeekView {
 
   constructor(private readonly options: PeekViewOptions) {
     this.url = options.url;
+    this.direct = URL.canParse(options.url) && new URL(options.url).origin === location.origin;
     this.settings = options.settings;
     this.surface = surfaceFor(options.url).catch(() => null);
   }
@@ -83,7 +93,7 @@ export class PeekView {
           <dialog class="peek" aria-label="Peek">
             <div class="stage">
               <div class="panel">
-                <iframe class="frame"
+                <iframe class="frame" ${this.direct ? DIRECT_PEEK_ATTR : ''}
                   allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
                 <div class="blocked" role="alert" hidden>
                   <p class="blocked-title">This site can't be shown in a peek.</p>
@@ -141,7 +151,7 @@ export class PeekView {
     setTimeout(settle, moving ? Math.round(OPEN_MS * BLUR_AT) : 0);
     const [, ready] = await Promise.all([
       this.animateIn().then(settle),
-      sendToBackground<boolean>({ type: 'peek:prepare', peekId: this.id }).catch(() => false),
+      sendToBackground<boolean>({ type: 'peek:prepare', peekId: this.id, url: this.url }).catch(() => false),
     ]);
     this.stage.style.willChange = 'auto'; // landed: free the compositor layer
     if (this.closing) return;
@@ -151,7 +161,15 @@ export class PeekView {
     }
     // The peek page paints its own surface from here on; see .panel[data-loaded].
     this.frame.addEventListener('load', () => this.frame.parentElement!.setAttribute('data-loaded', ''), { once: true });
-    this.frame.src = peekPageUrl(this.url, this.id, surface);
+    if (this.direct) {
+      // The peek page loads first, so the background learns which frame is the
+      // peek's (Chrome has no other way for a content script to tell it). Then
+      // the same frame moves to the site; it keeps its frame id.
+      this.frame.addEventListener('load', () => {
+        if (!this.closing) this.frame.src = this.url;
+      }, { once: true });
+    }
+    this.frame.src = peekPageUrl(this.url, this.id, surface, this.direct);
     // Hand focus to the page unless the user has already moved it (Tab).
     const focused = ui.shadow.activeElement;
     if (!focused || focused === firstFocus) this.frame.focus();
@@ -163,6 +181,11 @@ export class PeekView {
     this.dialog.dataset.backdrop = settings.backdrop;
     this.dialog.style.setProperty('--peek-w', String(settings.width));
     this.dialog.style.setProperty('--peek-h', String(settings.height));
+  }
+
+  /** Loads the peek again from the start (see the background's retry). */
+  reload() {
+    if (!this.closing && this.frame?.src) this.frame.src = this.frame.src;
   }
 
   /** False once the page has thrown our element out of the DOM. */

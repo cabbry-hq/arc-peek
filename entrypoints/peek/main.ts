@@ -15,7 +15,11 @@ const url = params.get('u');
 const surface = params.get('bg');
 if (surface && CSS.supports('color', surface)) document.documentElement.style.setProperty('--surface', surface);
 
-if (url && /^https?:\/\//i.test(url)) {
+// A direct peek (see PeekView.direct) only needs this page to load: the peek
+// then points this frame at the site itself.
+const direct = params.get('direct') === '1';
+
+if (url && /^https?:\/\//i.test(url) && !direct) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
   // In Firefox, this page's origin (moz-extension://<a random id per install>)
