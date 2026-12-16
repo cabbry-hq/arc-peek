@@ -44,3 +44,7 @@ The store listing's text is in `store/description.txt` and its images in
 `store/out/` (see `store/README.md`). The privacy policy is at
 <https://cabbry.com/arc-peek/privacy/> (in the cabbry.com site's repo); keep it in
 step with the listing's Privacy tab.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
