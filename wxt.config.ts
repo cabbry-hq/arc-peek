@@ -27,6 +27,7 @@ export default defineConfig({
       'Preview links without leaving the page, like Peek in the Arc browser.',
     permissions: ['storage', 'declarativeNetRequest', 'webNavigation', 'contextMenus'],
     host_permissions: ['<all_urls>'],
+    homepage_url: 'https://cabbry.com/arc-peek/',
     action: { default_title: 'Arc Peek settings' },
     commands: {
       'peek-hovered-link': {
@@ -42,7 +43,7 @@ export default defineConfig({
       browser_specific_settings: {
         gecko: {
           // Manifest V3 add-ons need an id of their own. Fixed once the add-on is on AMO.
-          id: 'arc-peek@inj-src',
+          id: 'arc-peek@cabbry.com',
           strict_min_version: FIREFOX_MIN,
           // Shown when the add-on is installed. Arc Peek sends nothing anywhere:
           // settings stay in the browser's own storage.

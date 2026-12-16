@@ -146,7 +146,7 @@ jobs:
         env:
           FIREFOX_ZIP: arc-peek-${{ needs.build.outputs.version }}-firefox.zip
           FIREFOX_SOURCES_ZIP: arc-peek-${{ needs.build.outputs.version }}-sources.zip
-          FIREFOX_EXTENSION_ID: arc-peek@inj-src
+          FIREFOX_EXTENSION_ID: arc-peek@cabbry.com
           FIREFOX_CHANNEL: listed
           FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
           FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}

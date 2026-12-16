@@ -1,8 +1,8 @@
 # Arc Peek: Link preview
 
 Preview links in a sheet over the page you're reading, like Peek in the Arc
-browser. A browser extension for Chrome and Firefox, built with
-[WXT](https://wxt.dev).
+browser. A browser extension for Chrome and Firefox by
+[Cabbry](https://cabbry.com/arc-peek/), built with [WXT](https://wxt.dev).
 
 ## Build
 
@@ -41,4 +41,6 @@ repository variable `FIREFOX_RELEASE` is `true`. The workflow's header lists the
 secrets it needs.
 
 The store listing's text is in `store/description.txt` and its images in
-`store/out/` (see `store/README.md`). The privacy policy is `PRIVACY.md`.
+`store/out/` (see `store/README.md`). The privacy policy is at
+<https://cabbry.com/arc-peek/privacy/> (in the cabbry.com site's repo); keep it in
+step with the listing's Privacy tab.
