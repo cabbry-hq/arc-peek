@@ -47,6 +47,7 @@ export default function App() {
   // One storage read; rendering the defaults first would flash wrong values.
   if (!stored) return null;
   const settings = { ...stored, ...draft };
+  const fallback = settings.blockedFallback === 'split' && !CAN_SPLIT ? 'window' : settings.blockedFallback;
 
   const cancelPending = (key: SliderKey) => {
     clearTimeout(pending.current[key]?.timer);
@@ -174,23 +175,17 @@ export default function App() {
           </Row>
         </Section>
 
-        <Section
-          title="When a site can't be previewed"
-          note={
-            settings.blockedFallback === 'window'
-              ? 'Opens the page in a separate window. Esc closes it.'
-              : 'Shows a message in the peek with buttons to open the page in a window or a new tab.'
-          }
-        >
+        <Section title="When a site can't be previewed" note={FALLBACK_NOTES[fallback]}>
           <Row label="Instead" wide>
             <Segmented
               label="When a site can't be previewed"
               className={CONTROL}
-              value={settings.blockedFallback}
+              value={fallback}
               onValueChange={(blockedFallback) => update({ blockedFallback })}
               options={[
-                { value: 'window', label: 'Open a window' },
-                { value: 'message', label: 'Show a message' },
+                { value: 'window', label: 'Window' },
+                ...(CAN_SPLIT ? [{ value: 'split' as const, label: 'Split view' }] : []),
+                { value: 'message', label: 'Message' },
               ]}
             />
           </Row>
@@ -199,6 +194,20 @@ export default function App() {
     </main>
   );
 }
+
+/**
+ * Chrome's split view for extensions (Chrome 155+; createSplit came with
+ * tabs.create's splitWithTabId). Settings sync, so 'split' chosen on another
+ * device shows here as the window it falls back to.
+ */
+const CAN_SPLIT =
+  !import.meta.env.FIREFOX && typeof (browser.tabs as typeof browser.tabs & { createSplit?: unknown }).createSplit === 'function';
+
+const FALLBACK_NOTES = {
+  window: 'Opens the page in a separate window. Esc closes it.',
+  split: 'Opens the page in a tab beside this one, in split view. Esc closes it.',
+  message: 'Shows a message in the peek with buttons to open the page in a window or a new tab.',
+} as const;
 
 /**
  * Every control on the right of a row has this width, so their edges line up.

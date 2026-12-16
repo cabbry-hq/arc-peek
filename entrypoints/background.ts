@@ -114,6 +114,8 @@ const hostKey = (tabId: number) => `session:peek-host:${tabId}` as const;
  * value is the id of the tab the window was opened from.
  */
 const peekWindowKey = (windowId: number) => `session:peek-window:${windowId}` as const;
+/** Fallback tabs opened in split view, so Escape can close them (and nothing else). */
+const splitTabKey = (tabId: number) => `session:peek-split:${tabId}` as const;
 type PeekFrame = { id: string; url: string };
 
 export default defineBackground(() => {
@@ -225,7 +227,10 @@ export default defineBackground(() => {
     });
   });
 
-  browser.tabs.onRemoved.addListener((tabId) => void inTab(tabId, () => releaseIfActive(tabId)));
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void inTab(tabId, () => releaseIfActive(tabId));
+    void storage.removeItem(splitTabKey(tabId));
+  });
   browser.windows.onRemoved.addListener((windowId) => void storage.removeItem(peekWindowKey(windowId)));
 
   browser.commands.onCommand.addListener((command, tab) => {
@@ -240,7 +245,7 @@ export default defineBackground(() => {
     if (info.menuItemId !== 'peek-link' || !url || !isWebUrl(url)) return;
     if (tab?.id == null || tab.id < 0) return; // TAB_ID_NONE: e.g. a devtools page
     const delivered = await sendToTab(tab.id, { type: 'peek:open', url });
-    if (!delivered) await openPeekWindow(url, tab);
+    if (!delivered) await openFallback(url, tab);
   });
 });
 
@@ -268,7 +273,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       if (!hasTab || !isWebUrl(message.url)) return false;
       // No content script in the top frame (e.g. a restricted page): use a window.
       if (!(await sendToTab(tabId, { type: 'peek:open', url: message.url, instant: message.instant }))) {
-        await openPeekWindow(message.url, sender.tab);
+        await openFallback(message.url, sender.tab);
       }
       return true;
     case 'peek:escape':
@@ -319,7 +324,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     }
     case 'peek:open-window':
       if (!fromTop || !isWebUrl(message.url)) return false;
-      await openPeekWindow(message.url, sender.tab);
+      await openFallback(message.url, sender.tab);
       return true;
     case 'peek:surface':
       // The origin comes from Chrome, not the message: a page can only speak for itself.
@@ -328,8 +333,12 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       await rememberSurface(new URL(sender.url).origin, message.color);
       return true;
     case 'peek:window-escape': {
-      // True if this was a fallback window (now closing); false tells the page
-      // to stop asking.
+      // True if this was a fallback window or split tab (now closing); false
+      // tells the page to stop asking.
+      if (fromTop && (await storage.getItem<number>(splitTabKey(tabId))) != null) {
+        await browser.tabs.remove(tabId);
+        return true;
+      }
       const windowId = sender.tab?.windowId;
       if (!fromTop || windowId == null || (await storage.getItem<number>(peekWindowKey(windowId))) == null) return false;
       await browser.windows.remove(windowId);
@@ -613,6 +622,43 @@ async function dismissIfEmpty(tabId: number, peekFrameId: number, peekId: string
   if (((await storage.getItem<number>(startedKey(tabId, peekFrameId))) ?? 0) > abortedAt) return;
   await storage.setItem(committedKey(tabId, peekFrameId), true);
   await sendToTab(tabId, { type: 'peek:dismiss', peekId });
+}
+
+/**
+ * Opens a page that can't be shown in a peek: in a tab split beside `opener`
+ * when the user chose that and Chrome can, otherwise in a popup window.
+ */
+async function openFallback(url: string, opener?: Browser.tabs.Tab) {
+  if (!isWebUrl(url)) return;
+  if (!import.meta.env.FIREFOX && opener && (await getSettings()).blockedFallback === 'split') {
+    if (await openSplitTab(url, opener)) return;
+  }
+  await openPeekWindow(url, opener);
+}
+
+/**
+ * Chrome 155+: a new tab beside `opener`, the two shown side by side. False
+ * when Chrome can't (an older version, or `opener` is already split or
+ * pinned): the caller opens a window instead.
+ */
+async function openSplitTab(url: string, opener: Browser.tabs.Tab) {
+  // Missing from the typings: createSplit marks the version that has splitWithTabId.
+  const tabs = browser.tabs as typeof browser.tabs & { createSplit?: unknown };
+  if (typeof tabs.createSplit !== 'function' || opener.id == null || opener.pinned) return false;
+  const splitViewId = (opener as { splitViewId?: number }).splitViewId;
+  if (splitViewId != null && splitViewId !== -1) return false; // one split per tab
+  try {
+    const created = await browser.tabs.create({
+      url,
+      active: true,
+      splitWithTabId: opener.id,
+    } as Browser.tabs.CreateProperties);
+    if (created.id != null) await storage.setItem(splitTabKey(created.id), opener.id);
+    return true;
+  } catch (error) {
+    console.warn('[Arc Peek] split view refused, using a window', error);
+    return false;
+  }
 }
 
 /**
