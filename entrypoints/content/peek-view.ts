@@ -453,6 +453,10 @@ export class PeekView {
         if (this.tile.modal) this.startResize(event, handle.dataset.edge!);
         else this.tile.drag(event, handle.dataset.edge!);
       });
+      // Double-clicking a resize border shrinks the peek to its thumbnail.
+      handle.addEventListener('dblclick', (event) => {
+        if (event.isTrusted) this.tile.toThumbnail(event);
+      });
     }
   }
 

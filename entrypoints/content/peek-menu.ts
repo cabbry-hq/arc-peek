@@ -8,6 +8,8 @@ const FRAME = 5;
 /** Space kept between the menu and the peek's edge, and below its trigger. */
 const EDGE = 4;
 const OFFSET = 4;
+/** How long a click on the compact strip waits for a second one. */
+const DOUBLE_CLICK_MS = 220;
 /** A press that moves this far on the compact strip is a drag, not a click. */
 const DRAG_PX = 3;
 const COPIED_MS = 900;
@@ -84,6 +86,7 @@ export class PeekMenu {
   private readonly events = new AbortController();
   private trigger: HTMLButtonElement | null = null;
   private compact = false;
+  private clickTimer?: ReturnType<typeof setTimeout>;
   /** A press outside the open menu closes it; its click must not act as well. */
   private swallowClick = false;
   private press: { x: number; y: number } | null = null;
@@ -122,7 +125,15 @@ export class PeekMenu {
       if (!e.isTrusted) return;
       const dragged = this.dragged && e.detail !== 0;
       this.dragged = false;
-      if (!dragged) this.toggle(this.dots, e.detail === 0);
+      clearTimeout(this.clickTimer);
+      if (dragged) return;
+      // Keyboard: at once.
+      if (e.detail === 0) return this.toggle(this.dots, true);
+      // A double-click brings the full title bar back.
+      if (e.detail >= 2) return this.toggleCompact();
+      // A single click waits out a possible second one, so a double-click
+      // doesn't flash the menu first.
+      this.clickTimer = setTimeout(() => this.toggle(this.dots, false), DOUBLE_CLICK_MS);
     });
     this.dots.addEventListener('keydown', (e) => {
       // In a tile the arrows move it (FloatingTile); in the sheet they open the menu.
@@ -196,7 +207,16 @@ export class PeekMenu {
     this.close(false);
   }
 
+  private toggleCompact() {
+    this.close(false);
+    this.setCompact(!this.compact, true);
+    // Remembered for every later peek, like the size.
+    void updateSettings({ compactBar: this.compact }).catch(() => {});
+    (this.compact ? this.dots : this.more).focus({ preventScroll: true });
+  }
+
   destroy() {
+    clearTimeout(this.clickTimer);
     clearTimeout(this.copiedTimer);
     clearTimeout(this.barTimer);
     this.events.abort();
@@ -375,15 +395,10 @@ export class PeekMenu {
         event.stopPropagation();
         void this.copy(item);
         return;
-      case 'compact': {
+      case 'compact':
         event.stopPropagation();
-        this.close(false);
-        this.setCompact(!this.compact, true);
-        // Remembered for every later peek, like the size.
-        void updateSettings({ compactBar: this.compact }).catch(() => {});
-        (this.compact ? this.dots : this.more).focus({ preventScroll: true });
+        this.toggleCompact();
         return;
-      }
       case 'settings':
         event.stopPropagation();
         this.close(true);

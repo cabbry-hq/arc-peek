@@ -111,6 +111,7 @@ try {
   await mouse(move(720, 34)); // the strip's dots
   await shot('compact-sheet-hover');
   await click(720, 34);
+  await sleep(300); // a single click waits out a possible double-click
   await shot('compact-sheet-menu');
   await key(KEY.escape);
   assert(await locked(), 'Escape closed the strip menu only');
@@ -142,6 +143,7 @@ try {
   await sleep(300);
   assert.equal(await inside(() => innerWidth), 320);
   await click(624, 223); // press and release on the strip opens the menu
+  await sleep(300);
   await mouse(move(624, 300));
   await shot('menu-tile-small-compact');
   await key(KEY.escape);
@@ -150,6 +152,7 @@ try {
   // Show title bar again: the tile's page keeps its box, the bar grows above it.
   const tileOrigin = await inside(() => performance.timeOrigin);
   await click(624, 223);
+  await sleep(300);
   await key(KEY.end, KEY.up, KEY.up, KEY.enter);
   await sleep(500);
   assert.equal(await inside(() => performance.timeOrigin), tileOrigin);

@@ -7,6 +7,9 @@ const GAP = 16;
 /** After shrinking to the thumbnail, how long hovering it does nothing. */
 const HOVER_BLOCK_MS = 600;
 const BAR = 36;
+/** A tile may hang off the viewport's sides and bottom, keeping this much in view. */
+const KEEP_X = 120;
+const KEEP_Y = 8;
 const MIN_WIDTH = 320;
 const MIN_HEIGHT = 220;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
@@ -165,6 +168,12 @@ export class FloatingTile {
     this.show(this.modal ? 'floating' : 'sheet');
   }
 
+  /** Straight to the thumbnail, from the sheet too (a double-click on a resize border). */
+  toThumbnail(pointer?: MouseEvent) {
+    if (this.modal) this.show('mini', pointer);
+    else this.minimize(pointer);
+  }
+
   minimize(pointer?: MouseEvent) {
     if (!this.modal) {
       this.nearestCorner(this.box);
@@ -220,10 +229,12 @@ export class FloatingTile {
       this.onModal(false);
       dialog.popover = 'manual';
       dialog.showPopover();
+      // First float: the top-right corner, inside the viewport.
+      const width = Math.round(Math.min(760, dialog.clientWidth * 0.55));
       this.box = this.fit(this.box ?? {
-        x: dialog.clientWidth,
+        x: dialog.clientWidth - GAP - width,
         y: GAP + this.bar,
-        width: Math.round(Math.min(760, dialog.clientWidth * 0.55)),
+        width,
         height: Math.round(Math.min(720, dialog.clientHeight * 0.68)),
       });
     } else if (mode === 'sheet') {
@@ -253,7 +264,19 @@ export class FloatingTile {
     const h = this.dialog.clientHeight - GAP;
     const width = Math.max(1, Math.min(Math.max(MIN_WIDTH, box.width), w - GAP));
     const height = Math.max(1, Math.min(Math.max(MIN_HEIGHT, box.height), h - GAP - this.bar));
-    return { x: clamp(box.x, GAP, w - width), y: clamp(box.y, GAP + this.bar, h - height), width, height };
+    return { ...this.onScreen({ ...box, width, height }), width, height };
+  }
+
+  /**
+   * Where a tile of this size may sit: partly past the left, right and bottom
+   * edges, never above the top, so its bar can always be grabbed again.
+   */
+  private onScreen(box: Box) {
+    const { clientWidth, clientHeight } = this.dialog;
+    return {
+      x: clamp(box.x, KEEP_X - box.width, clientWidth - KEEP_X),
+      y: clamp(box.y, this.bar, clientHeight - KEEP_Y),
+    };
   }
 
   private nearestCorner(box: Box) {
@@ -396,11 +419,7 @@ export class FloatingTile {
           y: clamp(start.y + dy, GAP, h - start.height),
         });
       } else if (edge === 'move') {
-        this.box = {
-          ...start,
-          x: clamp(start.x + dx, GAP, w - start.width),
-          y: clamp(start.y + dy, GAP + this.bar, h - start.height),
-        };
+        this.box = { ...start, ...this.onScreen({ ...start, x: start.x + dx, y: start.y + dy }) };
         this.place(this.box);
       } else {
         const left = edge.includes('left');
