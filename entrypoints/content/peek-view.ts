@@ -8,7 +8,9 @@ import { schemeBehindSheet } from './theme';
 const ICONS = {
   back: 'M14.5 6.5 9 12l5.5 5.5',
   forward: 'M9.5 6.5 15 12l-5.5 5.5',
-  reload: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5',
+  /** A circle open at the top right, its head along the arc. */
+  reload: 'M19.39 13.3A7.5 7.5 0 1 1 16.82 6.26M16.52 2.77 16.82 6.26 13.33 6.56',
+  stop: 'M6 6l12 12M18 6 6 18',
   /** Sheet: a small window lifting into the top-right corner. */
   float: 'M10 19H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3M21 14v2a3 3 0 0 1-3 3h-4M15 4h4a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
   /** Sheet: a box with an arrow leaving it, as for any link that opens a tab. */
@@ -17,7 +19,7 @@ const ICONS = {
   shrink: 'M4 4l6 6M10 5v5H5M20 20l-6-6M14 19v-5h5',
   /** Tile: a scan frame, corners only, open in the middle of each side. */
   expand: 'M9 4H6a2 2 0 0 0-2 2v3M20 9V6a2 2 0 0 0-2-2h-3M4 15v3a2 2 0 0 0 2 2h3M15 20h3a2 2 0 0 0 2-2v-3',
-  close: 'M7 7l10 10M17 7 7 17',
+  close: 'M6 6l12 12M18 6 6 18',
 };
 type Icon = keyof typeof ICONS;
 
@@ -152,7 +154,9 @@ export class PeekView {
                 ${control('forward', 'Forward')}
                 <div class="address">
                   <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
-                  ${control('reload', 'Reload')}
+                  <button type="button" class="icon reload" data-action="reload" title="Reload" aria-label="Reload">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-reload" d="${ICONS.reload}"/><path class="to-stop" d="${ICONS.stop}"/></svg>
+                  </button>
                 </div>
                 ${control('minimize', MODE_ACTIONS.minimize.sheet.label, MODE_ACTIONS.minimize.sheet.icon)}
                 ${control('maximize', MODE_ACTIONS.maximize.sheet.label, MODE_ACTIONS.maximize.sheet.icon)}
@@ -269,6 +273,7 @@ export class PeekView {
     const { back, forward } = this.history ?? {};
     this.button('back').disabled = !back || !this.entries.has(back);
     this.button('forward').disabled = !forward || !this.entries.has(forward);
+    // Stopping goes to the page's own script too, so it needs the page.
     this.button('reload').disabled = !this.history;
   }
 
@@ -291,7 +296,10 @@ export class PeekView {
   setLoading(loading: boolean) {
     clearTimeout(this.loadingCap);
     if (!this.dialog) return;
-    this.dialog.toggleAttribute('data-loading', loading && !this.blockedUrl);
+    const on = loading && !this.blockedUrl;
+    this.dialog.toggleAttribute('data-loading', on);
+    const button = this.button('reload');
+    button.title = button.ariaLabel = on ? 'Stop loading' : 'Reload';
     if (loading) this.loadingCap = setTimeout(() => this.setLoading(false), LOADING_CAP_MS);
   }
 
@@ -348,9 +356,12 @@ export class PeekView {
       if (action === 'back' || action === 'forward' || action === 'reload') {
         const key = action === 'reload' ? undefined : this.history?.[action];
         if (action !== 'reload' && (!key || !this.entries.has(key))) return;
+        const stop = action === 'reload' && dialog.hasAttribute('data-loading');
+        // The bar answers at once; the background confirms when the load ends.
+        if (stop) this.setLoading(false);
         void sendToBackground({
           type: 'peek:control', peekId: this.id,
-          action: key ? { type: 'traverse', key } : { type: 'reload' },
+          action: key ? { type: 'traverse', key } : { type: stop ? 'stop' : 'reload' },
         }).catch(() => {});
         return;
       }

@@ -59,9 +59,11 @@ export class FloatingTile {
       if (this.mode !== 'mini' || this.hoverBlocked || e.buttons || e.pointerType === 'touch' || this.hoverTimer) return;
       this.hoverTimer = window.setTimeout(() => this.show('hover'), 100);
     });
-    this.thumb.addEventListener('pointerleave', () => {
+    this.thumb.addEventListener('pointerleave', (e) => {
       if (this.mode === 'mini') this.clearHover();
-      if (this.hoverBlocked && !this.hoverBlockTimer) this.hoverBlocked = false;
+      // Layout changes under a resting pointer can fire a leave too: only a
+      // pointer that's really off the thumbnail counts.
+      if (this.hoverBlocked && !this.hoverBlockTimer && !this.onThumb(e.clientX, e.clientY)) this.hoverBlocked = false;
     });
     this.thumb.addEventListener('pointerdown', (e) => {
       this.clearHover();
@@ -139,15 +141,18 @@ export class FloatingTile {
         this.hoverBlocked = false;
         return;
       }
-      const { left, right, top, bottom } = this.thumb.getBoundingClientRect();
-      const { x, y } = this.lastPointer;
       // The pointer that shrank it is still resting there: wait for it to
       // leave (see pointerleave). One that arrived since is a real hover.
-      if (x >= left && x <= right && y >= top && y <= bottom) return;
+      if (this.onThumb(this.lastPointer.x, this.lastPointer.y)) return;
       this.hoverBlocked = false;
       // Not mid-drag: the thumbnail moves under a held pointer.
       if (this.mode === 'mini' && !this.gesture) this.hoverTimer = window.setTimeout(() => this.show('hover'), 100);
     }, HOVER_BLOCK_MS);
+  }
+
+  private onThumb(x: number, y: number) {
+    const { left, right, top, bottom } = this.thumb.getBoundingClientRect();
+    return x >= left && x <= right && y >= top && y <= bottom;
   }
 
   private clearHover() {

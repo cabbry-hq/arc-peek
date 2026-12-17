@@ -1,6 +1,6 @@
 import type { Settings } from './settings';
 
-export type PageAction = { type: 'reload' } | { type: 'traverse'; key: string };
+export type PageAction = { type: 'reload' } | { type: 'stop' } | { type: 'traverse'; key: string };
 export interface PageState {
   url: string;
   /** Present once the page's content script can handle commands. */

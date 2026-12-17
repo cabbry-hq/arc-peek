@@ -229,6 +229,26 @@ button.icon:enabled:active {
   color: var(--button-fg);
   transform: scale(0.94);
 }
+/* Reload turns into stop while the page loads: one glyph turns and fades
+   out as the other turns in. */
+.reload path {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition: transform 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease;
+}
+.reload .to-stop,
+[data-loading] .reload .to-reload {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.5);
+}
+[data-loading] .reload .to-reload {
+  transform: rotate(90deg) scale(0.5);
+}
+[data-loading] .reload .to-stop {
+  opacity: 1;
+  transform: none;
+}
+
 /* Indeterminate bar along the top of the page while a document loads. */
 .loading {
   position: absolute;
@@ -473,7 +493,8 @@ dialog.peek[data-tile]::backdrop {
   cursor: pointer;
 }
 @media (prefers-reduced-motion: reduce) {
-  button.icon {
+  button.icon,
+  .reload path {
     transition: none;
   }
   .loading::after {

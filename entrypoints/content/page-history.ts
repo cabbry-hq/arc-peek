@@ -34,6 +34,11 @@ export function controlPage(action: PageAction) {
     location.reload();
     return;
   }
+  if (action.type === 'stop') {
+    // Also cancels a navigation of this frame that hasn't committed yet.
+    window.stop();
+    return;
+  }
   // A stale key fails safely if the page changed while the command was in flight.
   void navigation?.traverseTo(action.key).finished.catch(() => {});
 }
