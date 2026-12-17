@@ -4,6 +4,7 @@ import { imageFromEvent, linkFromEvent, toPeekableUrl } from '@/utils/links';
 import { DIRECT_PEEK_ATTR, sendToBackground, type ToContent } from '@/utils/messages';
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
+import { controlPage, watchPageHistory } from './page-history';
 import { PeekView } from './peek-view';
 import { reportPageSurface } from './theme';
 
@@ -21,10 +22,14 @@ export default defineContentScript({
     const isTop = window === window.top;
     /** This frame is (inside) a page shown in a peek. Known shortly after start. */
     let insidePeek = false;
+    let previewPage = false;
     void peekDepth(isTop).then((depth) => {
       if (depth == null || !ctx.isValid) return;
       insidePeek = true;
-      if (depth === 0) watchPeekedPage(ctx);
+      if (depth === 0) {
+        previewPage = true;
+        watchPeekedPage(ctx);
+      }
     });
     let settings: Settings | null = null;
     void getSettings().then((value) => (settings = value));
@@ -137,6 +142,12 @@ export default defineContentScript({
     const onMessage = (message: ToContent) => {
       if (!ctx.isValid) return;
       switch (message.type) {
+        case 'peek:control':
+          if (!isTop && previewPage) controlPage(message.action);
+          break;
+        case 'peek:page':
+          peeks?.find(message.peekId)?.updatePage(message.state);
+          break;
         case 'peek:hovered':
           if (hovered?.el.isConnected) peek(hovered.url, hovered.el, { instant: true });
           break;
@@ -154,10 +165,10 @@ export default defineContentScript({
           void peeks?.handleBlocked(message.peekId, message.url);
           break;
         case 'peek:dismiss':
-          void peeks?.dismiss(message.peekId);
+          void peeks?.find(message.peekId)?.close();
           break;
         case 'peek:retry':
-          peeks?.retry(message.peekId);
+          peeks?.find(message.peekId)?.reload();
           break;
       }
     };
@@ -179,7 +190,9 @@ async function peekDepth(isTop: boolean): Promise<number | null> {
   const direct = directPeekDepth();
   if (direct != null) return direct;
   const ancestors = location.ancestorOrigins;
-  if (import.meta.env.FIREFOX || !ancestors) {
+  // A direct frame can navigate across origins. It then loses access to
+  // frameElement and has no extension ancestor to identify it.
+  if (import.meta.env.FIREFOX || !ancestors || (window.parent === window.top && !window.frameElement)) {
     return sendToBackground<number | null>({ type: 'peek:depth' }).catch(() => null);
   }
   const peekOrigin = new URL(browser.runtime.getURL('/')).origin;
@@ -210,6 +223,7 @@ function directPeekDepth(): number | null {
 
 /** For the page a peek shows (not the frames inside it). */
 function watchPeekedPage(ctx: ContentScriptContext) {
+  watchPageHistory(ctx);
   // ---- Frame-busting pages ----------------------------------------------
   // Some sites keep <body> hidden unless they are the top window, so the
   // header rule lets them load but they show nothing. Report it so the
@@ -284,6 +298,11 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   // floating or minimized. Keep the guard in every mode, allowing user
   // navigation (including clicks in the host and target=_top links).
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+  navigation?.addEventListener('currententrychange', (event) => {
+    if ((event as Event & { navigationType: string }).navigationType !== 'replace') {
+      stack.at(-1)?.hostEntryChanged();
+    }
+  }, { signal: ctx.signal });
   navigation?.addEventListener('navigate', (event) => {
     const nav = event as Event & {
       userInitiated: boolean;
@@ -299,6 +318,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   }, { signal: ctx.signal });
 
   const stackApi = {
+    find: (id: string) => stack.find((view) => view.id === id),
     handlesEscape: () => stack.at(-1)?.handlesEscape,
 
     async open(url: string, originRect: DOMRect | null, { instant = false } = {}) {
@@ -324,18 +344,9 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       return stack.at(-1)?.close();
     },
 
-    retry(peekId: string) {
-      stack.find((v) => v.id === peekId)?.reload();
-    },
-
-    /** Closes the peek without a window: its page was handled elsewhere. */
-    dismiss(peekId: string) {
-      return stack.find((v) => v.id === peekId)?.close();
-    },
-
     /** `url` is the page that failed, which may differ from the link that was peeked. */
     async handleBlocked(peekId: string, url: string) {
-      const view = stack.find((v) => v.id === peekId);
+      const view = stackApi.find(peekId);
       const settings = getSettings();
       if (!view || !settings) return;
       if (settings.blockedFallback === 'message') {

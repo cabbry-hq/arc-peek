@@ -86,6 +86,8 @@ function netError(error: string) {
 // can't overwrite each other's writes.
 /** The id of the peek open in this tab, while its header rule is installed. */
 const activeTabKey = (tabId: number) => `session:peek-tab:${tabId}` as const;
+/** The actual page, not the extension wrapper. Survives worker suspension. */
+const pageKey = (tabId: number) => `session:peek-page:${tabId}` as const;
 /** Set once anything has committed inside the peek page in frame `peekFrameId`. */
 const committedKey = (tabId: number, peekFrameId: number) =>
   `session:peek-committed:${tabId}:${peekFrameId}` as const;
@@ -175,7 +177,17 @@ export default defineBackground(() => {
       if (frameId === 0) return releaseIfActive(tabId);
       if (await recordPeekPage(tabId, frameId, details.url)) return;
       const owner = await peekOfNavigation(tabId, frameId, details.parentFrameId);
-      if (owner) await storage.setItem(committedKey(tabId, owner.slot), true);
+      if (!owner) return;
+      await storage.setItem(committedKey(tabId, owner.slot), true);
+      await storage.setItem(pageKey(tabId), frameId);
+      // Show the committed URL even if this document cannot run content
+      // scripts. Its own script will report which history entries it can use.
+      if (isWebUrl(details.url)) {
+        await sendToTab(tabId, {
+          type: 'peek:page', peekId: owner.peek.id,
+          state: { url: details.url },
+        });
+      }
     });
   });
 
@@ -276,6 +288,24 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         await openFallback(message.url, sender.tab);
       }
       return true;
+    case 'peek:page':
+      if (!hasTab || !sender.frameId || !isWebUrl(message.state.url)) return false;
+      return inTab(tabId, async () => {
+        const peekId = await activePeekId(tabId);
+        if (!peekId || sender.frameId !== await storage.getItem(pageKey(tabId))) return false;
+        return sendToTab(tabId, { type: 'peek:page', peekId, state: message.state });
+      });
+    case 'peek:control':
+      if (!fromTop) return false;
+      return inTab(tabId, async () => {
+        if (message.peekId !== await activePeekId(tabId)) return false;
+        const frameId = await storage.getItem<number>(pageKey(tabId));
+        if (!frameId || frameId < 0) return false;
+        // Never broadcast or fall back to the top frame.
+        return browser.tabs.sendMessage(tabId, {
+          type: 'peek:control', action: message.action,
+        } satisfies ToContent, { frameId }).catch(() => false);
+      });
     case 'peek:escape':
       if (!(await activePeekId(tabId))) return false;
       return sendToTab(tabId, { type: 'peek:close-top' });
@@ -502,7 +532,7 @@ async function releaseTab(tabId: number) {
     `peek-retried:${tabId}:`,
   ];
   const keys = Object.keys(all).filter((key) => prefixes.some((p) => key.startsWith(p)));
-  await browser.storage.session.remove([...keys, `peek-tab:${tabId}`, `peek-host:${tabId}`]);
+  await browser.storage.session.remove([...keys, `peek-tab:${tabId}`, `peek-host:${tabId}`, `peek-page:${tabId}`]);
   await updateWorkerRules();
 }
 

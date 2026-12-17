@@ -1,7 +1,16 @@
 import type { Settings } from './settings';
 
+export type PageAction = { type: 'reload' } | { type: 'traverse'; key: string };
+export interface PageState {
+  url: string;
+  /** Present once the page's content script can handle commands. */
+  history?: { key?: string; back?: string; forward?: string };
+}
+
 /** Messages sent from content scripts and extension pages to the background. */
 export type ToBackground =
+  | { type: 'peek:page'; state: PageState }
+  | { type: 'peek:control'; peekId: string; action: PageAction }
   /**
    * Peek `peekId` is about to load `url`: let frames in this tab ignore
    * anti-framing headers. Resolves false if that failed.
@@ -27,7 +36,7 @@ export type ToBackground =
   | { type: 'peek:window-escape' }
   /**
    * How deep inside a peek the sender's frame is (0: the page the peek shows),
-   * or null. Firefox only: Chrome reads it from location.ancestorOrigins.
+   * or null. Used when the frame cannot identify its ancestors locally.
    */
   | { type: 'peek:depth' }
   /** From a page shown in a peek: the colour it paints, for the next peek of its site to start on. */
@@ -37,6 +46,8 @@ export type ToBackground =
 
 /** Messages the background sends to a tab's content scripts. */
 export type ToContent =
+  | { type: 'peek:page'; peekId: string; state: PageState }
+  | { type: 'peek:control'; action: PageAction }
   | { type: 'peek:open'; url: string; instant?: boolean }
   | { type: 'peek:close-top' }
   | { type: 'peek:blocked'; peekId: string; url: string }

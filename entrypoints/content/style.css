@@ -2,16 +2,12 @@
    here can leak into the page and the page's CSS can't reach in. */
 
 dialog.peek {
-  --gutter: 72px; /* room for the frame and the action buttons beside the panel */
-  --radius: 12px;
-  /* The frame: a thick rim around the sheet, a soft grey that sets the white
-     page apart on any site (a little of the blurred page shows through), with
-     a hairline edge outside. */
-  --frame: 8px;
+  --radius: 10px;
+  --frame: 5px;
+  --bar: 36px;
   --frame-fill: light-dark(rgb(233 235 239 / 0.92), rgb(64 65 70 / 0.82));
   --frame-edge: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
   --button-bg: light-dark(#fff, #2b2c2f);
-  --button-hover: light-dark(#ececec, #3a3b3f);
   --button-fg: light-dark(#3c4043, #e3e3e3);
 
   position: fixed;
@@ -75,42 +71,32 @@ dialog.peek:modal[data-settled][data-backdrop='none']::backdrop {
 }
 .stage {
   position: absolute;
-  inset: 0;
+  /* Centre the whole bezel. The stage itself is the page viewport. */
+  inset: calc(var(--bar) - var(--frame)) 0 0;
   margin: auto;
-  /* 100% is the dialog, which (unlike 100vw) leaves out a classic scrollbar. */
-  width: min(calc(var(--peek-w, 88) * 1vw), calc(100% - 2 * var(--gutter)));
-  height: min(calc(var(--peek-h, 94) * 1dvh), calc(100% - 40px));
+  width: min(max(320px, var(--peek-w, 88) * 1vw), 100% - 40px);
+  height: calc(min(var(--peek-h, 94) * 1dvh, 100% - 24px) - var(--bar) - var(--frame));
   will-change: transform;
 }
-/* The frame is a box-shadow, which takes no clicks. This gives it a body, so a
-   click on the rim isn't a click on the backdrop (which closes the peek). */
 .stage::before {
   content: '';
   position: absolute;
-  inset: calc(-1 * (var(--frame) + 1px));
-  border-radius: calc(var(--radius) + var(--frame) + 1px);
+  inset: calc(-1 * var(--bar)) calc(-1 * var(--frame)) calc(-1 * var(--frame));
+  border-radius: calc(var(--radius) + var(--frame));
+  /* One solid bezel behind both the title bar and the rounded page. */
+  background: linear-gradient(var(--frame-fill), var(--frame-fill)), var(--button-bg);
+  box-shadow:
+    0 0 0 1px var(--frame-edge),
+    rgb(17 17 26 / 0.08) 0 8px 24px,
+    rgb(17 17 26 / 0.12) 0 24px 64px;
 }
-
 .panel {
-  /* The blocked message's surface, matched to the frame. */
   --surface: light-dark(#fff, #1c1c1e);
   position: absolute;
   inset: 0;
   border-radius: var(--radius);
   overflow: hidden;
-  /* While the page loads: the colour that site painted last time (set from
-     peek-view.ts, as is peek.html's), else white, as most sites are. */
   background: var(--page-surface, #fff);
-  box-shadow:
-    0 0 0 var(--frame) var(--frame-fill),
-    0 0 0 calc(var(--frame) + 1px) var(--frame-edge),
-    rgb(17 17 26 / 0.08) 0 8px 24px,
-    rgb(17 17 26 / 0.12) 0 24px 64px;
-}
-/* Once the page is showing, the surface goes: behind the page's own pixels it
-   only leaked through the anti-aliased rounded corners as a pale fringe. */
-.panel[data-loaded] {
-  background: transparent;
 }
 /* A hairline above the page, so the sheet has a crisp edge on any site:
    dark on light, a faint light rim on dark. */
@@ -180,42 +166,108 @@ dialog.resizing {
 
 .actions {
   position: absolute;
-  top: clamp(0px, 100% - 180px, 48px);
-  left: calc(100% + var(--frame) + 14px);
+  top: calc(-1 * var(--bar));
+  left: calc(-1 * var(--frame));
+  right: calc(-1 * var(--frame));
+  height: var(--bar);
+  padding: 0 var(--frame);
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  gap: 2px;
+  direction: ltr;
+  container-type: inline-size;
+  border-radius: 15px 15px 0 0;
 }
-
 button.icon {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--button-bg);
+  border-radius: 8px;
+  background: transparent;
   color: var(--button-fg);
   cursor: pointer;
-  box-shadow:
-    rgb(50 50 93 / 0.25) 0 6px 12px -2px,
-    rgb(0 0 0 / 0.3) 0 3px 7px -3px;
-  transition:
-    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: background-color 120ms, transform 120ms;
 }
 button.icon svg {
-  width: 20px;
-  height: 20px;
-  fill: currentColor;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-button.icon:active {
-  transform: scale(0.94);
+button.icon:disabled {
+  opacity: 0.32;
+  cursor: default;
 }
-@media (hover: hover) {
-  button.icon:hover {
-    background: var(--button-hover);
+button.icon:enabled:is(:hover, :focus-visible) {
+  background: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.12));
+}
+button.icon:enabled:active {
+  transform: scale(0.92);
+}
+[data-action='minimize'] {
+  margin-left: auto;
+}
+.address {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(164px, 44%, 540px);
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  background: light-dark(rgb(255 255 255 / 0.8), rgb(0 0 0 / 0.24));
+  box-shadow: inset 0 0 0 1px var(--frame-edge);
+}
+.address input {
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--button-fg);
+  font: 500 13px/1.4 system-ui, sans-serif;
+  text-align: center;
+  text-overflow: ellipsis;
+  padding: 0 28px;
+  width: 100%;
+  height: 26px;
+  border-radius: inherit;
+}
+.address input:focus {
+  text-align: left;
+  padding-left: 10px;
+  outline: 2px solid #3d9bff;
+}
+.address button {
+  position: absolute;
+  right: 1px;
+  width: 26px;
+  height: 24px;
+}
+.address button svg {
+  width: 15px;
+  height: 15px;
+}
+/* Once a centred address can't fit beside the three window controls,
+   keep reload with the navigation arrows and free the middle for dragging. */
+@container (width < 380px) {
+  .address {
+    display: contents;
+  }
+  .address input {
+    display: none;
+  }
+  .address button {
+    position: relative;
+    right: auto;
+    width: 30px;
+    height: 30px;
   }
 }
 button:focus-visible {
@@ -272,8 +324,6 @@ button.pill {
 /* The same dialog stays in the top layer as a non-modal manual popover.
    Only the window (or thumbnail) takes pointer events. */
 dialog.peek[data-tile] {
-  --frame: 5px;
-  --radius: 10px;
   pointer-events: none;
   overscroll-behavior: auto;
 }
@@ -292,17 +342,9 @@ dialog.peek[data-tile]::backdrop {
   transform-origin: 0 0;
   pointer-events: auto;
 }
-[data-tile] .panel {
-  /* Transparent documents need an opaque canvas over a usable host page. */
-  background: var(--page-surface, #fff);
-  border-radius: 0 0 var(--radius) var(--radius);
-}
 .grip,
 .thumbnail,
-.handle-bottom-left,
-button.icon[data-action='sheet'],
-button.icon[data-action='minimize'],
-[data-tile] button.icon[data-action='float'] {
+.handle-bottom-left {
   display: none;
 }
 [data-tile] .handle-bottom-left {
@@ -324,33 +366,6 @@ button.icon[data-action='minimize'],
 }
 [data-tile] .handle-bottom-left::after {
   transform: scaleX(-1);
-}
-[data-tile] .actions {
-  top: -36px;
-  left: calc(-1 * var(--frame));
-  right: calc(-1 * var(--frame));
-  height: 36px;
-  border-radius: 14px 14px 0 0;
-  flex-direction: row;
-  align-items: center;
-  gap: 2px;
-  padding: 0 5px;
-}
-/* Floating: one bezel around the title bar and the page, instead of the
-   sheet's frame around the page alone. The stage's ::before is its body. */
-:is([data-tile='floating'], [data-tile='hover']) .stage::before {
-  inset: -36px calc(-1 * var(--frame)) calc(-1 * var(--frame));
-  border-radius: 14px 14px calc(var(--radius) + var(--frame)) calc(var(--radius) + var(--frame));
-  /* The sheet's see-through fill, laid on a solid base: over a live page the
-     title bar must not show the text behind it. */
-  background: linear-gradient(var(--frame-fill), var(--frame-fill)), var(--button-bg);
-  box-shadow:
-    0 0 0 1px var(--frame-edge),
-    rgb(17 17 26 / 0.08) 0 8px 24px,
-    rgb(17 17 26 / 0.12) 0 24px 64px;
-}
-:is([data-tile='floating'], [data-tile='hover']) .panel {
-  box-shadow: none;
 }
 [data-tile] .actions .grip {
   display: grid;
@@ -374,34 +389,11 @@ button.icon[data-action='minimize'],
   outline: 2px solid #3d9bff;
   outline-offset: -2px;
 }
-[data-tile] .actions button.icon:not([data-action='float']) {
-  display: grid;
-  position: relative;
-  width: 30px;
-  height: 30px;
-  background: transparent;
-  box-shadow: none;
-}
-[data-tile] .actions button.icon:is(:hover, :focus-visible) {
-  background: var(--button-hover);
-}
-[data-tile] .actions button.icon svg {
-  width: 18px;
-  height: 18px;
-}
-[data-tile] [data-action='tab'] {
-  margin-left: auto;
-}
-[data-tile] [data-action='close'] {
-  order: 1;
-}
 [data-tile='mini'] .stage {
   pointer-events: none;
+  --bar: 10px;
   --radius: 28px;
   --frame: 10px;
-}
-[data-tile='mini'] .panel {
-  border-radius: var(--radius);
 }
 [data-tile='mini'] :is(.actions, .handle) {
   display: none;

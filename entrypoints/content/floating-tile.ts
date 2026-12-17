@@ -159,7 +159,7 @@ export class FloatingTile {
     this.render();
     if (mode === 'sheet') {
       dialog.showModal();
-      dialog.querySelector<HTMLButtonElement>('[data-action="float"]')!.focus();
+      dialog.querySelector<HTMLButtonElement>('[data-action="minimize"]')!.focus();
     } else if (mode === 'floating') {
       this.grip.focus({ preventScroll: true });
     } else if (mode === 'mini' && focused) {

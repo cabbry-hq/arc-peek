@@ -1,24 +1,24 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
-import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageState } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
 import { FloatingTile } from './floating-tile';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
-  float:
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v5h-2V5H4v14h6v2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 9h10v9H12z"/></svg>',
-  sheet:
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z"/></svg>',
-  minimize:
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15h14v2H5z"/></svg>',
-  close:
-    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>',
-  newTab:
-    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>',
-  window:
-    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H160v400Z"/></svg>',
+  back: 'M15 5 8 12l7 7',
+  forward: 'm9 5 7 7-7 7',
+  reload: 'M20 10a8 8 0 1 0-.6 6M20 4v6h-6',
+  minimize: 'M5 16h14',
+  maximize: 'M5 5h14v14H5z',
+  close: 'M5 5l14 14M19 5 5 19',
 };
+
+function control(action: keyof typeof ICONS, label: string) {
+  return `<button type="button" class="icon" data-action="${action}" title="${label}" aria-label="${label}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[action]}"/></svg>
+  </button>`;
+}
 
 /** iOS drawer curve: fast start, long soft landing. For the sheet coming in. */
 const EASE_DRAWER = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -68,6 +68,10 @@ export class PeekView {
   private tile!: FloatingTile;
   private stage!: HTMLElement;
   private frame!: HTMLIFrameElement;
+  private address!: HTMLInputElement;
+  private currentUrl: string;
+  private history?: PageState['history'];
+  private readonly entries = new Set<string>();
   private closing: Promise<void> | null = null;
   private settings: Settings;
   /** Set when the site refused; the buttons then open that page, not the original link. */
@@ -78,7 +82,7 @@ export class PeekView {
   private readonly surface: Promise<string | null>;
 
   constructor(private readonly options: PeekViewOptions) {
-    this.url = options.url;
+    this.currentUrl = this.url = options.url;
     this.direct = URL.canParse(options.url) && new URL(options.url).origin === location.origin;
     this.settings = options.settings;
     this.surface = surfaceFor(options.url).catch(() => null);
@@ -119,14 +123,17 @@ export class PeekView {
               <div class="handle handle-bottom" data-edge="bottom"></div>
               <div class="handle handle-corner" data-edge="corner"></div>
               <div class="handle handle-bottom-left" data-edge="bottom-left"></div>
-              <div class="actions">
+              <div class="actions" role="group" aria-label="Peek controls">
                 <button type="button" class="grip" title="Drag to move" aria-label="Move peek with arrows, resize with Alt and arrows, minimize with Enter"></button>
-                <button type="button" class="icon" data-action="sheet" title="Return to sheet" aria-label="Return to sheet">${ICONS.sheet}</button>
-                <button type="button" class="icon" data-action="minimize" title="Minimize to preview" aria-label="Minimize to preview">${ICONS.minimize}</button>
-                <button type="button" class="icon" data-action="close" title="Close peek (Esc)" aria-label="Close peek">${ICONS.close}</button>
-                <button type="button" class="icon" data-action="tab" title="Open in a new tab" aria-label="Open in a new tab">${ICONS.newTab}</button>
-                <button type="button" class="icon" data-action="window" title="Open in a window" aria-label="Open in a window">${ICONS.window}</button>
-                <button type="button" class="icon" data-action="float" title="Float peek" aria-label="Float peek">${ICONS.float}</button>
+                ${control('back', 'Back')}
+                ${control('forward', 'Forward')}
+                <div class="address">
+                  <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
+                  ${control('reload', 'Reload')}
+                </div>
+                ${control('minimize', 'Minimize to floating window')}
+                ${control('maximize', 'Maximize in a new tab')}
+                ${control('close', 'Close peek (Esc)')}
               </div>
             </div>
           </dialog>`;
@@ -141,9 +148,22 @@ export class PeekView {
     this.dialog = root.querySelector('dialog')!;
     this.stage = root.querySelector('.stage')!;
     this.frame = root.querySelector('.frame')!;
-    this.frame.title = `Peek: ${hostOf(this.url)}`;
+    this.address = root.querySelector('.address input')!;
+    this.updatePage({ url: this.url });
+    this.address.addEventListener('focus', () => {
+      this.address.value = this.currentUrl;
+      this.address.select();
+    });
+    this.address.addEventListener('click', () => this.address.select());
+    this.address.addEventListener('blur', () => this.showHost());
     this.applySettings(this.settings);
-    this.tile = new FloatingTile(this.dialog, this.stage, this.options.onModal);
+    this.tile = new FloatingTile(this.dialog, this.stage, (modal) => {
+      this.options.onModal(modal);
+      const minimize = this.button('minimize');
+      const maximize = this.button('maximize');
+      minimize.title = minimize.ariaLabel = modal ? 'Minimize to floating window' : 'Minimize to preview';
+      maximize.title = maximize.ariaLabel = modal ? 'Maximize in a new tab' : 'Maximize to sheet';
+    });
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
     // Sampled before showModal(): a modal dialog makes the page inert, and
@@ -175,8 +195,6 @@ export class PeekView {
       this.options.onRefused(this);
       return;
     }
-    // The peek page paints its own surface from here on; see .panel[data-loaded].
-    this.frame.addEventListener('load', () => this.frame.parentElement!.setAttribute('data-loaded', ''), { once: true });
     if (this.direct) {
       // The peek page loads first, so the background learns which frame is the
       // peek's (Chrome has no other way for a content script to tell it). Then
@@ -204,6 +222,42 @@ export class PeekView {
     return !this.tile || this.tile.modal || !!this.ui?.shadow.activeElement;
   }
 
+  private button(action: keyof typeof ICONS) {
+    return this.dialog.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
+  }
+
+  private showHost() {
+    this.address.value = hostOf(this.currentUrl).replace(/^www\./i, '');
+  }
+
+  // The browser interleaves frame and host history. Even a traversal by frame
+  // key can rewind a host SPA if it crosses a host pushState. Only offer keys
+  // seen since the host last changed entries, starting with the current page.
+  hostEntryChanged() {
+    this.entries.clear();
+    if (this.history?.key) this.entries.add(this.history.key);
+    if (this.dialog) this.updateHistoryButtons();
+  }
+
+  private updateHistoryButtons() {
+    const { back, forward } = this.history ?? {};
+    this.button('back').disabled = !back || !this.entries.has(back);
+    this.button('forward').disabled = !forward || !this.entries.has(forward);
+    this.button('reload').disabled = !this.history;
+  }
+
+  updatePage(state: PageState) {
+    // A late message from a hidden document can't replace the refused URL.
+    this.currentUrl = this.blockedUrl ?? state.url;
+    this.address.title = this.currentUrl;
+    this.frame.title = `Peek: ${hostOf(this.currentUrl)}`;
+    if (this.ui?.shadow.activeElement === this.address) this.address.value = this.currentUrl;
+    else this.showHost();
+    this.history = this.blockedUrl ? undefined : state.history;
+    if (this.history?.key) this.entries.add(this.history.key);
+    this.updateHistoryButtons();
+  }
+
   /** Loads the peek again from the start (see the background's retry). */
   reload() {
     if (!this.closing && this.frame?.src) this.frame.src = this.frame.src;
@@ -217,6 +271,7 @@ export class PeekView {
   /** The site refused to be embedded and the user prefers a message over a window. */
   showBlocked(url: string) {
     this.blockedUrl = url;
+    this.updatePage({ url });
     const blocked = this.dialog.querySelector<HTMLElement>('.blocked')!;
     blocked.querySelector('.blocked-host')!.textContent = hostOf(url);
     // Take focus only from the page being hidden, not from a button the
@@ -252,11 +307,27 @@ export class PeekView {
     dialog.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
-      if (action === 'float' || action === 'sheet') this.tile.toggle();
-      if (action === 'minimize') this.tile.minimize();
+      if (action === 'back' || action === 'forward' || action === 'reload') {
+        const key = action === 'reload' ? undefined : this.history?.[action];
+        if (action !== 'reload' && (!key || !this.entries.has(key))) return;
+        void sendToBackground({
+          type: 'peek:control', peekId: this.id,
+          action: key ? { type: 'traverse', key } : { type: 'reload' },
+        }).catch(() => {});
+        return;
+      }
+      if (action === 'minimize') {
+        if (this.tile.modal) this.tile.toggle();
+        else this.tile.minimize();
+        return;
+      }
+      if (action === 'maximize' && !this.tile.modal) {
+        this.tile.toggle();
+        return;
+      }
       if (action === 'close') void this.close();
-      const target = this.blockedUrl ?? this.url;
-      if (action === 'tab') {
+      const target = this.currentUrl;
+      if (action === 'tab' || action === 'maximize') {
         if (/^https?:/i.test(target)) window.open(target, '_blank', 'noopener');
         void this.close();
       }
@@ -326,7 +397,7 @@ export class PeekView {
         width = toPercent(Math.max(px, MIN_PX.width), vw);
       }
       if (edge === 'bottom' || edge === 'corner') {
-        const px = start.rect.height + dy * 2;
+        const px = start.rect.height + 41 + dy * 2; // include the bar and bottom rim
         height = toPercent(Math.max(px, MIN_PX.height), vh);
       }
       this.dialog.style.setProperty('--peek-w', String(width));
@@ -390,7 +461,7 @@ export class PeekView {
 
     // Start just below the fold (plus room for the shadow), not a whole
     // viewport away: less distance per frame for the same duration.
-    const below = Math.round(innerHeight - this.stage.getBoundingClientRect().top + 24);
+    const below = Math.round(innerHeight - this.stage.getBoundingClientRect().top + 60);
     return landed(
       this.stage.animate(
         { transform: [`translateY(${below}px) scale(${SLIDE_FROM_SCALE})`, 'none'] },
