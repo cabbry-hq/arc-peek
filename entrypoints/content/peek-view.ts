@@ -2,9 +2,16 @@ import { createShadowRootUi, type ContentScriptContext } from '#imports';
 import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
+import { FloatingTile } from './floating-tile';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
+  float:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v5h-2V5H4v14h6v2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 9h10v9H12z"/></svg>',
+  sheet:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z"/></svg>',
+  minimize:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15h14v2H5z"/></svg>',
   close:
     '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>',
   newTab:
@@ -37,6 +44,7 @@ interface PeekViewOptions {
   /** Opened from the keyboard: appear at once, no animation. */
   instant?: boolean;
   settings: Settings;
+  onModal: (modal: boolean) => void;
   onClosed: (view: PeekView) => void;
   /** The header rule couldn't be installed: the page would refuse to show. */
   onRefused: (view: PeekView) => void;
@@ -57,6 +65,7 @@ export class PeekView {
 
   private ui?: Awaited<ReturnType<typeof createShadowRootUi<void>>>;
   private dialog!: HTMLDialogElement;
+  private tile!: FloatingTile;
   private stage!: HTMLElement;
   private frame!: HTMLIFrameElement;
   private closing: Promise<void> | null = null;
@@ -91,6 +100,7 @@ export class PeekView {
       onMount: (container) => {
         container.innerHTML = `
           <dialog class="peek" aria-label="Peek">
+            <button type="button" class="thumbnail" aria-label="Restore floating peek" title="Restore peek or drag to another corner"></button>
             <div class="stage">
               <div class="panel">
                 <iframe class="frame" ${this.direct ? DIRECT_PEEK_ATTR : ''}
@@ -108,10 +118,17 @@ export class PeekView {
               <div class="handle handle-right" data-edge="right"></div>
               <div class="handle handle-bottom" data-edge="bottom"></div>
               <div class="handle handle-corner" data-edge="corner"></div>
+              <div class="handle handle-bottom-left" data-edge="bottom-left"></div>
               <div class="actions">
+                <button type="button" class="grip" title="Drag or use arrows to move · Alt + arrows to resize · Enter to minimize" aria-label="Move peek with arrows, resize with Alt and arrows, minimize with Enter">
+                  <svg viewBox="0 0 24 8" aria-hidden="true"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="4" r="2"/></svg>
+                </button>
+                <button type="button" class="icon" data-action="sheet" title="Return to sheet" aria-label="Return to sheet">${ICONS.sheet}</button>
+                <button type="button" class="icon" data-action="minimize" title="Minimize to preview" aria-label="Minimize to preview">${ICONS.minimize}</button>
                 <button type="button" class="icon" data-action="close" title="Close peek (Esc)" aria-label="Close peek">${ICONS.close}</button>
                 <button type="button" class="icon" data-action="tab" title="Open in a new tab" aria-label="Open in a new tab">${ICONS.newTab}</button>
                 <button type="button" class="icon" data-action="window" title="Open in a window" aria-label="Open in a window">${ICONS.window}</button>
+                <button type="button" class="icon" data-action="float" title="Float peek" aria-label="Float peek">${ICONS.float}</button>
               </div>
             </div>
           </dialog>`;
@@ -128,6 +145,7 @@ export class PeekView {
     this.frame = root.querySelector('.frame')!;
     this.frame.title = `Peek: ${hostOf(this.url)}`;
     this.applySettings(this.settings);
+    this.tile = new FloatingTile(this.dialog, this.stage, this.options.onModal);
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
     // Sampled before showModal(): a modal dialog makes the page inert, and
@@ -172,7 +190,7 @@ export class PeekView {
     this.frame.src = peekPageUrl(this.url, this.id, surface, this.direct);
     // Hand focus to the page unless the user has already moved it (Tab).
     const focused = ui.shadow.activeElement;
-    if (!focused || focused === firstFocus) this.frame.focus();
+    if (this.tile.modal && (!focused || focused === firstFocus)) this.frame.focus();
   }
 
   applySettings(settings: Settings) {
@@ -181,6 +199,11 @@ export class PeekView {
     this.dialog.dataset.backdrop = settings.backdrop;
     this.dialog.style.setProperty('--peek-w', String(settings.width));
     this.dialog.style.setProperty('--peek-h', String(settings.height));
+  }
+
+  /** Leave Escape to the host page while the user is working there. */
+  get handlesEscape() {
+    return !this.tile || this.tile.modal || !!this.ui?.shadow.activeElement;
   }
 
   /** Loads the peek again from the start (see the background's retry). */
@@ -203,7 +226,7 @@ export class PeekView {
     const focused = this.ui?.shadow.activeElement;
     blocked.hidden = false;
     this.frame.hidden = true;
-    if (!focused || focused === this.frame) blocked.querySelector('button')?.focus();
+    if ((this.tile?.modal && !focused) || focused === this.frame) blocked.querySelector('button')?.focus();
   }
 
   /**
@@ -217,6 +240,7 @@ export class PeekView {
 
   private async runClose() {
     this.resizing?.abort();
+    this.tile?.destroy();
     if (this.ui && this.dialog.open) this.dialog.close();
     this.ui?.remove();
     this.options.onClosed(this);
@@ -230,6 +254,8 @@ export class PeekView {
     dialog.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
+      if (action === 'float' || action === 'sheet') this.tile.toggle();
+      if (action === 'minimize') this.tile.minimize();
       if (action === 'close') void this.close();
       const target = this.blockedUrl ?? this.url;
       if (action === 'tab') {
@@ -246,7 +272,7 @@ export class PeekView {
     // start there too, so ending a resize drag outside the panel doesn't.
     let pressedOutside = false;
     dialog.addEventListener('pointerdown', (event) => {
-      pressedOutside = event.isTrusted && event.target === dialog;
+      pressedOutside = event.isTrusted && this.tile.modal && event.target === dialog;
     });
     dialog.addEventListener('click', (event) => {
       if (event.isTrusted && event.target === dialog && pressedOutside) void this.close();
@@ -259,10 +285,16 @@ export class PeekView {
       void this.close();
     });
     // The browser can force-close a dialog (e.g. Escape spammed); clean up anyway.
-    dialog.addEventListener('close', () => void this.close());
+    dialog.addEventListener('close', () => {
+      // Switching to a popover also queues a close event.
+      if (!dialog.open && this.tile.modal) void this.close();
+    });
 
     for (const handle of dialog.querySelectorAll<HTMLElement>('.handle')) {
-      handle.addEventListener('pointerdown', (event) => this.startResize(event, handle.dataset.edge!));
+      handle.addEventListener('pointerdown', (event) => {
+        if (this.tile.modal) this.startResize(event, handle.dataset.edge!);
+        else this.tile.drag(event, handle.dataset.edge!);
+      });
     }
   }
 

@@ -46,20 +46,20 @@ dialog.peek[data-scheme='dark'] {
 dialog.peek::backdrop {
   background: rgb(255 255 255 / 0.02);
 }
-dialog.peek[data-backdrop='dim']::backdrop {
+dialog.peek:modal[data-backdrop='dim']::backdrop {
   background: rgb(0 0 0 / 0.6);
 }
-dialog.peek[data-backdrop='none']::backdrop {
+dialog.peek:modal[data-backdrop='none']::backdrop {
   background: transparent;
 }
-dialog.peek[data-settled]::backdrop {
+dialog.peek:modal[data-settled]::backdrop {
   backdrop-filter: blur(20px);
   transition: backdrop-filter 260ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-dialog.peek[data-settled][data-backdrop='dim']::backdrop {
+dialog.peek:modal[data-settled][data-backdrop='dim']::backdrop {
   backdrop-filter: blur(6px);
 }
-dialog.peek[data-settled][data-backdrop='none']::backdrop {
+dialog.peek:modal[data-settled][data-backdrop='none']::backdrop {
   backdrop-filter: none;
 }
 /* Forced colors drop box-shadows, and with them the frame: keep an edge. */
@@ -69,7 +69,7 @@ dialog.peek[data-settled][data-backdrop='none']::backdrop {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  dialog.peek[data-settled]::backdrop {
+  dialog.peek:modal[data-settled]::backdrop {
     transition: none;
   }
 }
@@ -180,7 +180,7 @@ dialog.resizing {
 
 .actions {
   position: absolute;
-  top: 48px;
+  top: clamp(0px, 100% - 180px, 48px);
   left: calc(100% + var(--frame) + 14px);
   display: flex;
   flex-direction: column;
@@ -266,5 +266,149 @@ button.pill {
 @media (hover: hover) {
   button.pill:hover {
     background: light-dark(#f1f5fe, #2a2f3a);
+  }
+}
+
+/* The same dialog stays in the top layer as a non-modal manual popover.
+   Only the window (or thumbnail) takes pointer events. */
+dialog.peek[data-tile] {
+  --frame: 5px;
+  --radius: 10px;
+  pointer-events: none;
+  overscroll-behavior: auto;
+}
+dialog.peek:popover-open {
+  display: block;
+}
+dialog.peek[data-tile]::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+  transition: none;
+}
+[data-tile] .stage {
+  inset: 0 auto auto 0;
+  margin: 0;
+  transform-origin: 0 0;
+  pointer-events: auto;
+}
+[data-tile] .panel {
+  /* Transparent documents need an opaque canvas over a usable host page. */
+  background: var(--page-surface, #fff);
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.grip,
+.thumbnail,
+.handle-bottom-left,
+button.icon[data-action='sheet'],
+button.icon[data-action='minimize'],
+[data-tile] button.icon[data-action='float'] {
+  display: none;
+}
+[data-tile] .handle-bottom-left {
+  display: block;
+  left: -10px;
+  bottom: -10px;
+  width: 16px;
+  height: 16px;
+  cursor: nesw-resize;
+}
+[data-tile] .handle-corner::after,
+[data-tile] .handle-bottom-left::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px 3px 0;
+  border: solid var(--button-fg);
+  border-width: 0 3px 3px 0;
+  border-bottom-right-radius: 11px;
+}
+[data-tile] .handle-bottom-left::after {
+  transform: scaleX(-1);
+}
+[data-tile] .actions {
+  top: -36px;
+  left: calc(-1 * var(--frame));
+  right: calc(-1 * var(--frame));
+  height: 36px;
+  border-radius: 14px 14px 0 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  background: var(--button-bg);
+  box-shadow: 0 0 0 1px var(--frame-edge);
+}
+[data-tile] .actions .grip {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--button-fg);
+  touch-action: none;
+  cursor: grab;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.grip svg {
+  width: 24px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  fill: currentColor;
+  opacity: .7;
+}
+.grip:is(:hover, :focus-visible) svg {
+  opacity: 1;
+  background: var(--button-hover);
+}
+[data-tile] .actions button.icon:not([data-action='float']) {
+  display: grid;
+  position: relative;
+  width: 30px;
+  height: 30px;
+  box-shadow: none;
+}
+[data-tile] .actions button.icon svg {
+  width: 18px;
+  height: 18px;
+}
+[data-tile] [data-action='tab'] {
+  margin-left: auto;
+}
+[data-tile] [data-action='close'] {
+  order: 1;
+}
+[data-tile='mini'] .stage {
+  pointer-events: none;
+  --radius: 28px;
+  --frame: 10px;
+}
+[data-tile='mini'] .panel {
+  border-radius: var(--radius);
+}
+[data-tile='mini'] :is(.actions, .handle) {
+  display: none;
+}
+[data-tile='mini'] .thumbnail,
+[data-tile='hover'] .thumbnail:hover {
+  display: block;
+  position: absolute;
+  inset: 0 auto auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  pointer-events: auto;
+  background: transparent;
+  touch-action: none;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.icon {
+    transition: none;
   }
 }

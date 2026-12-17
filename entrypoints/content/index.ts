@@ -101,7 +101,7 @@ export default defineContentScript({
     });
 
     // ---- Escape ---------------------------------------------------------
-    // Escape always closes the peek, even when the site also handles Escape:
+    // Escape in a peek closes it, even when the site also handles Escape:
     // many sites call preventDefault on every Escape, which made it unreliable.
     /** Cleared once the background says this tab isn't a fallback peek window. */
     let mayBePeekWindow = isTop;
@@ -110,7 +110,7 @@ export default defineContentScript({
       if (!event.isTrusted || event.key !== 'Escape' || event.isComposing) return;
       if (insidePeek) {
         void sendToBackground({ type: 'peek:escape' });
-      } else if (peeks && peeks.count() > 0) {
+      } else if (peeks?.handlesEscape()) {
         // Ours, not the page's: the page behind shouldn't also close a menu.
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -245,6 +245,14 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   const stack: PeekView[] = [];
   let scrollLock: (() => void) | null = null;
 
+  const onModal = (modal: boolean) => {
+    if (modal) scrollLock ??= lockScroll();
+    else {
+      scrollLock?.();
+      scrollLock = null;
+    }
+  };
+
   const onClosed = (view: PeekView) => {
     const index = stack.indexOf(view);
     if (index !== -1) stack.splice(index, 1);
@@ -252,8 +260,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     void sendToBackground({ type: 'peek:release', peekId: view.id }).catch(() => {});
     if (stack.length === 0) {
       observer.disconnect();
-      scrollLock?.();
-      scrollLock = null;
+      onModal(false);
     }
   };
 
@@ -273,8 +280,9 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
 
   // A peeked page on the host's own origin can run a frame-buster
   // (`top.location = self.location`) and take over the tab: Chrome blocks that
-  // only for cross-origin frames. So while a peek is open, the tab navigates
-  // only when the user asked for it (a click on a target=_top link still works).
+  // only for cross-origin frames. The live frame can still do this while
+  // floating or minimized. Keep the guard in every mode, allowing user
+  // navigation (including clicks in the host and target=_top links).
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
   navigation?.addEventListener('navigate', (event) => {
     const nav = event as Event & {
@@ -291,7 +299,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   }, { signal: ctx.signal });
 
   const stackApi = {
-    count: () => stack.length,
+    handlesEscape: () => stack.at(-1)?.handlesEscape,
 
     async open(url: string, originRect: DOMRect | null, { instant = false } = {}) {
       const settings = getSettings();
@@ -299,9 +307,9 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       // used inside a peek, which reach the top frame through the background.
       if (!settings || stack.length > 0) return;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
-      scrollLock ??= lockScroll();
+      onModal(true);
       const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
-      const view = new PeekView({ ctx, url, originRect, instant, settings, onClosed, onRefused });
+      const view = new PeekView({ ctx, url, originRect, instant, settings, onModal, onClosed, onRefused });
       stack.push(view); // before mounting, so a quick second trigger is ignored
       try {
         await view.mount();
