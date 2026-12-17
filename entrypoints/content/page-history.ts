@@ -1,6 +1,6 @@
 import type { ContentScriptContext } from '#imports';
 import { sendToBackground, type PageAction } from '@/utils/messages';
-import { PUSH_EVENT } from '@/utils/tab-history';
+import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT } from '@/utils/tab-history';
 
 // Navigation isn't in this version of lib.dom yet. These keys belong to
 // this frame and origin, unlike window.history's joint session history.
@@ -17,6 +17,7 @@ interface NavigateEvent extends Event {
   formData: FormData | null;
   downloadRequest: string | null;
   destination: { url: string; sameDocument: boolean };
+  sourceElement?: Element | null;
 }
 
 export function watchPageHistory(ctx: ContentScriptContext) {
@@ -53,9 +54,11 @@ export function watchPageHistory(ctx: ContentScriptContext) {
  * - Links, location.assign, GET forms and #fragment jumps: the Navigation
  *   API's navigate event, cancelled and redone as location.replace.
  * - history.pushState (single-page apps): a page-world script turns it into
- *   replaceState (see replacePushState).
+ *   replaceState, and sends the page's own history.back() and the like to
+ *   the peek's history (see patchPageHistory).
  *
- * POST forms and downloads are left alone: they can't be redone safely.
+ * POST forms and downloads are left alone: they can't be redone safely. So
+ * are links that withhold the referrer, which location.replace would send.
  */
 function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string) => void) {
   void sendToBackground({ type: 'peek:page-world' }).catch(() => {});
@@ -63,18 +66,37 @@ function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string) =
     const url = (event as CustomEvent<unknown>).detail;
     if (typeof url === 'string') pushing(url);
   });
+  ctx.addEventListener(window, TRAVERSE_EVENT as keyof WindowEventMap, (event) => {
+    const delta = (event as CustomEvent<unknown>).detail;
+    if (typeof delta === 'number') void sendToBackground({ type: 'peek:traverse', delta }).catch(() => {});
+  });
   navigation?.addEventListener('navigate', (event) => {
     const nav = event as NavigateEvent;
     if (!nav.cancelable || nav.navigationType !== 'push' || nav.formData || nav.downloadRequest != null) return;
     const { url, sameDocument } = nav.destination;
     // pushState and intercepted navigations: the page-world script's part.
     if (sameDocument && !nav.hashChange) return;
-    if (!/^https?:/i.test(url)) return;
+    if (!/^https?:/i.test(url) || withholdsReferrer(nav.sourceElement)) return;
     nav.preventDefault();
     pushing(url);
+    // A fragment jump is redone at once, so the page reads the new hash
+    // straight after setting it, as it would have.
+    if (nav.hashChange) replace(url);
     // Once this event's dispatch, and with it the cancelled navigation, is over.
-    setTimeout(() => location.replace(url), 0);
+    else setTimeout(() => replace(url), 0);
   }, { signal: ctx.signal });
+}
+
+/** By the page-world script if it's there, so the page's own navigate listener sees it (see patchPageHistory). */
+function replace(url: string) {
+  const event = new CustomEvent(REPLACE_EVENT, { detail: url, cancelable: true });
+  if (window.dispatchEvent(event)) location.replace(url);
+}
+
+function withholdsReferrer(source: Element | null | undefined) {
+  if (!source || !/^(a|area|form)$/.test(source.localName)) return false;
+  return /\bnoreferrer\b/i.test(source.getAttribute('rel') ?? '')
+    || (source.getAttribute('referrerpolicy') ?? '') !== '';
 }
 
 export function controlPage(action: PageAction) {

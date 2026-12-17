@@ -63,7 +63,8 @@ const CSS = `@property --arc-peek-hover { syntax: '*'; inherits: false; }
 }`;
 
 export function modernScrollbars(ctx: ContentScriptContext) {
-  if (import.meta.env.FIREFOX) return;
+  // Not in an XML or SVG document: no HTML elements there to style or probe.
+  if (import.meta.env.FIREFOX || !(document.documentElement instanceof HTMLElement)) return;
   const style = document.createElement('style');
   style.textContent = CSS;
   // At document_start, before the page's own styles, so our layer is the
@@ -79,13 +80,12 @@ export function modernScrollbars(ctx: ContentScriptContext) {
     const scoped = everywhere ? null : siteScrollbarSelectors(sheet);
     if (!scoped) {
       style.remove();
+      later.disconnect();
       return;
     }
     const css = CSS + stepAsideFor(scoped);
     if (style.textContent !== css) style.textContent = css;
   };
-  if (document.readyState === 'complete') check();
-  else ctx.addEventListener(window, 'load', check);
   // Single-page apps add stylesheets as they navigate. Only <head> is
   // watched, so the page's own DOM churn costs nothing.
   let pending = 0;
@@ -101,6 +101,8 @@ export function modernScrollbars(ctx: ContentScriptContext) {
   };
   if (document.head) watchHead();
   else ctx.addEventListener(document, 'DOMContentLoaded', watchHead, { once: true });
+  if (document.readyState === 'complete') check();
+  else ctx.addEventListener(window, 'load', check);
   ctx.onInvalidated(() => {
     later.disconnect();
     clearTimeout(pending);
@@ -122,7 +124,8 @@ function styledProbeDiffers(): boolean {
   const dark = document.createElement('div');
   dark.style.cssText = probeCss;
   host.attachShadow({ mode: 'closed' }).append(dark);
-  document.documentElement.append(light, host);
+  // In <body>: page rules written as `body ::-webkit-scrollbar` reach it too.
+  (document.body ?? document.documentElement).append(light, host);
   const size = (el: HTMLElement) => `${el.offsetWidth - el.clientWidth}x${el.offsetHeight - el.clientHeight}`;
   const differs = size(light) !== size(dark);
   light.remove();

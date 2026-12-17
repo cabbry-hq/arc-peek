@@ -6,6 +6,7 @@
     <style>
       body { font: 18px/1.6 system-ui, sans-serif; padding: 24px; }
       #sticky { position: fixed; inset: 20%; background: #fde7ef; display: none; }
+      #banner { position: fixed; inset: auto 0 0; padding: 16px; background: #eef; }
     </style>
   </head>
   <body>
@@ -14,5 +15,8 @@
     <dialog id="native"><p>A dialog</p></dialog>
     <!-- A site's own overlay that ignores Escape: only a double press gets out. -->
     <div id="sticky" role="dialog" aria-modal="true">Sticky overlay</div>
+    <!-- A cookie banner: a non-modal dialog that stays up. Escape is the peek's
+         unless the user is in it. -->
+    <div id="banner" role="dialog" aria-label="Cookies">We use cookies. <button>Accept</button></div>
   </body>
 </html>

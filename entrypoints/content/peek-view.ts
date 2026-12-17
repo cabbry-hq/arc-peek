@@ -1,5 +1,5 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
-import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageState, type SavedTile } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageAction, type PageState, type SavedTile } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
 import { PeekHistory } from './peek-history';
@@ -262,14 +262,9 @@ export class PeekView {
       this.options.onRefused(this);
       return;
     }
-    if (this.direct) {
-      // The peek page loads first, so the background learns which frame is the
-      // peek's (Chrome has no other way for a content script to tell it). Then
-      // the same frame moves to the site; it keeps its frame id.
-      this.frame.addEventListener('load', () => {
-        if (!this.closing) this.frame.src = this.url;
-      }, { once: true });
-    }
+    // A direct peek too: the peek page tells the background which frame is
+    // the peek's (Chrome has no other way for a content script to), then
+    // moves the frame on to the site.
     this.setLoading(true);
     this.frame.src = peekPageUrl(this.url, this.id, surface, this.direct);
     // Hand focus to the page unless the user has already moved it (Tab).
@@ -319,6 +314,23 @@ export class PeekView {
     if (this.closing || !this.tile || this.tile.modal || !this.options.toFront(this)) return;
     this.tile.raise();
     this.save(true);
+  }
+
+  /** The page called history.go(delta), or back() or forward(). */
+  traverse(delta: number) {
+    if (!this.closing && this.ui) this.control(this.history.go(delta));
+  }
+
+  private control(command: PageAction | undefined) {
+    if (!command) return;
+    void sendToBackground({ type: 'peek:control', peekId: this.id, action: command })
+      .then((ok) => { if (ok === false) this.history.cancel(); })
+      .catch(() => this.history.cancel());
+  }
+
+  /** Whether the page in the peek is on `origin` now (it may have navigated). */
+  showsOrigin(origin: string) {
+    return URL.canParse(this.currentUrl) && new URL(this.currentUrl).origin === origin;
   }
 
   hostEntryChanged() {
@@ -390,6 +402,7 @@ export class PeekView {
   }
 
   private async runClose() {
+    clearTimeout(this.loadingCap);
     this.resizing?.abort();
     this.menu?.destroy();
     this.tile?.destroy();
@@ -406,16 +419,15 @@ export class PeekView {
     dialog.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
-      if (action === 'back' || action === 'forward' || action === 'reload') {
-        const command = action === 'reload'
-          ? { type: dialog.hasAttribute('data-loading') ? 'stop' : 'reload' } as const
-          : this.history.go(action);
-        if (!command) return;
+      if (action === 'back' || action === 'forward') {
+        this.control(this.history.go(action));
+        return;
+      }
+      if (action === 'reload') {
+        const command = { type: dialog.hasAttribute('data-loading') ? 'stop' : 'reload' } as const;
         if (command.type === 'stop') this.setLoading(false);
-        if (action === 'reload') this.history.cancel();
-        void sendToBackground({ type: 'peek:control', peekId: this.id, action: command })
-          .then((ok) => { if (ok === false) this.history.cancel(); })
-          .catch(() => this.history.cancel());
+        this.history.cancel();
+        this.control(command);
         return;
       }
       if (action === 'minimize') {

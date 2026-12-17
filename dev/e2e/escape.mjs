@@ -36,6 +36,16 @@ try {
   await escape();
   assert(!(await locked()), 'with nothing open, Escape closes the peek');
 
+  // A cookie banner (a non-modal dialog) doesn't hold Escape, unless the
+  // user is in it.
+  await openPeek();
+  await inside(() => document.querySelector('#banner button').focus());
+  await escape();
+  assert(await locked(), 'focus in the banner: Escape is the page’s');
+  await inside(() => { document.activeElement.blur(); document.body.focus(); });
+  await escape();
+  assert(!(await locked()), 'a cookie banner alone doesn’t hold Escape');
+
   // An overlay that ignores Escape keeps the peek open on single presses...
   await openPeek();
   await inside(() => { document.getElementById('sticky').style.display = 'block'; document.body.focus(); });

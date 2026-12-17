@@ -19,10 +19,10 @@ try {
   await ff.navigate(context, 'http://127.0.0.1:5180/corners.html');
   await page(() => { document.querySelector('a').href = '/tab-history.html'; });
   await sleep(300);
+  const start = await tabLength();
   await ff.click(context, 55, 30, { shift: true });
   await sleep(1400);
   assert(await locked(), 'peek opened');
-  const start = await tabLength();
   const navigationApi = await inside(() => 'navigation' in window);
 
   await inside(() => document.getElementById('next').click());
@@ -37,6 +37,22 @@ try {
   await inside(() => document.getElementById('search').requestSubmit());
   await sleep(900);
   assert.equal(await where(), '?q=arc', 'GET form');
+  const loadedAt = await inside(() => loadedAt);
+  await inside(() => document.getElementById('routed').click());
+  await sleep(900);
+  assert.equal(await where(), '?routed=1', 'a link the page routes itself');
+  assert.deepEqual(
+    await inside(() => ({ errors: interceptErrors, loadedAt, routed: document.body.dataset.routed })),
+    { errors: [], loadedAt, routed: '1' },
+    'the page’s intercept() ran, without a reload',
+  );
+  await inside(() => document.getElementById('back').click());
+  await sleep(900);
+  assert.equal(await where(), '?q=arc', 'the page’s own history.back() walks the peek');
+  assert(await page(() => location.pathname === '/corners.html'), 'and leaves the host page where it was');
+  await inside(() => history.forward());
+  await sleep(900);
+  assert.equal(await where(), '?routed=1', 'history.forward() too');
   assert.equal(await tabLength(), start, 'nothing added to the tab’s history');
 
   // The peek's own Back and Forward still walk every step.
@@ -45,6 +61,7 @@ try {
     await sleep(900);
     assert.equal(await where(), expected);
   };
+  await back('?q=arc');
   await back('?route=spa');
   await back('?page=2#far');
   await back('?page=2');

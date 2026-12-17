@@ -73,19 +73,23 @@ export class PeekHistory {
     this.pushing = false;
   }
 
-  private target(direction: Direction) {
-    return this.index + (direction === 'back' ? -1 : 1);
+  canGo(direction: Direction | number) {
+    const delta = typeof direction === 'number' ? direction : direction === 'back' ? -1 : 1;
+    return !!this.page && delta !== 0 && !!this.entries[this.index + delta];
   }
 
-  canGo(direction: Direction) {
-    return !!this.page && !!this.entries[this.target(direction)];
-  }
-
-  go(direction: Direction): PageAction | undefined {
-    if (!this.canGo(direction) || this.replacing !== undefined) return;
-    const target = this.target(direction);
+  /**
+   * `direction`: a button, or the page's own history.go(delta). A step still
+   * pending is superseded, not waited for: a step that never commits (a 204,
+   * a failed load) would otherwise hold the buttons for good.
+   */
+  go(direction: Direction | number): PageAction | undefined {
+    if (!this.canGo(direction)) return;
+    const delta = typeof direction === 'number' ? direction : direction === 'back' ? -1 : 1;
+    const target = this.index + delta;
     const { key, url } = this.entries[target]!;
-    if (key && key === this.page?.[direction]) return { type: 'traverse', key };
+    const adjacent = delta === -1 ? this.page?.back : delta === 1 ? this.page?.forward : undefined;
+    if (key && key === adjacent) return { type: 'traverse', key };
     this.replacing = target;
     this.pushing = false;
     return { type: 'replace', url };

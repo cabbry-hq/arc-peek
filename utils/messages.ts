@@ -47,6 +47,8 @@ export type ToBackground =
   | { type: 'peek:focus' }
   /** From the page a peek shows: run the page-world half of keeping it out of the tab's history. */
   | { type: 'peek:page-world' }
+  /** From the page a peek shows: its own history.back(), forward() or go(delta). */
+  | { type: 'peek:traverse'; delta: number }
   | { type: 'peek:control'; peekId: string; action: PageAction }
   /**
    * Peek `peekId` is about to load `url`: let frames in this tab ignore
@@ -93,6 +95,8 @@ export type ToContent =
   | { type: 'peek:open'; url: string; instant?: boolean }
   /** Escape inside the page of peek `peekId` (or, without one, the top peek). */
   | { type: 'peek:close-top'; peekId?: string }
+  /** The page of peek `peekId` called history.go(delta) (or back, forward): walk the peek's history. */
+  | { type: 'peek:traverse'; peekId: string; delta: number }
   /** Focus moved into the page of peek `peekId`. */
   | { type: 'peek:front'; peekId: string }
   | { type: 'peek:blocked'; peekId: string; url: string }

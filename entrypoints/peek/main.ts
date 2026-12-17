@@ -15,9 +15,12 @@ const url = params.get('u');
 const surface = params.get('bg');
 if (surface && CSS.supports('color', surface)) document.documentElement.style.setProperty('--surface', surface);
 
-// A direct peek (see PeekView.direct) only needs this page to load: the peek
-// then points this frame at the site itself.
+// A direct peek (see PeekView.direct) only needs this page to load, so the
+// background learns which frame is the peek's (its id stays with the frame).
+// Then the frame moves on to the site, as a replacement: a step of its own
+// would stay in the tab's history.
 const direct = params.get('direct') === '1';
+if (direct && url && /^https?:\/\//i.test(url)) location.replace(url);
 
 if (url && /^https?:\/\//i.test(url) && !direct) {
   const frame = document.createElement('iframe');

@@ -46,8 +46,11 @@ export class TileLayout {
 
   /** Orders thumbnails within a corner; `at` keeps a restored thumbnail's place. */
   arrive(at?: number) {
-    this.arrivals = Math.max(this.arrivals, at ?? this.arrivals + 1);
-    return at ?? this.arrivals;
+    // A stale save can hand two tiles the same place: the later one queues.
+    const free = at != null && ![...this.tiles].some((tile) => tile.slot?.arrival === at);
+    const arrival = free ? at : this.arrivals + 1;
+    this.arrivals = Math.max(this.arrivals, arrival);
+    return arrival;
   }
 
   /** How far `tile`'s thumbnail sits from its corner, along the side edge. */
@@ -356,7 +359,6 @@ export class FloatingTile {
 
   private render() {
     // Committed geometry only. Pointer moves during a drag bypass render().
-    this.onChange();
     this.motion?.cancel();
     const { stage, mode, dialog, corner } = this;
     stage.inert = mode === 'mini';
@@ -370,14 +372,16 @@ export class FloatingTile {
     if (this.modal) {
       delete dialog.dataset.tile;
       stage.style.width = stage.style.height = stage.style.transform = '';
-      return;
+    } else {
+      dialog.dataset.tile = mode;
+      const box = this.box;
+      stage.style.width = box.width + 'px';
+      stage.style.height = box.height + 'px';
+      if (mode === 'mini') this.placeThumb(this.thumbnail());
+      else this.place(box);
     }
-    dialog.dataset.tile = mode;
-    const box = this.box;
-    stage.style.width = box.width + 'px';
-    stage.style.height = box.height + 'px';
-    if (mode === 'mini') this.placeThumb(this.thumbnail());
-    else this.place(box);
+    // Last: the snapshot it saves reads the new slot and mode.
+    this.onChange();
   }
 
   private placeThumb(box: Box) {

@@ -27,7 +27,11 @@ const LAYERS = [
 
 function pageHasOpenLayer(): boolean {
   if (document.fullscreenElement) return true;
+  const focused = deepActiveElement();
   for (const el of document.querySelectorAll<HTMLElement>(LAYERS)) {
+    // A non-modal dialog that stays up (a cookie banner) takes Escape only
+    // while the user is in it.
+    if (nonModalDialog(el) && !(focused && el.contains(focused))) continue;
     if (shows(el)) return true;
   }
   try {
@@ -35,7 +39,6 @@ function pageHasOpenLayer(): boolean {
   } catch {
     // :popover-open isn't supported here
   }
-  const focused = deepActiveElement();
   if (focused) {
     // An open combobox, menu button or disclosure the user is in.
     if (focused.closest('[aria-expanded="true"]')) return true;
@@ -47,6 +50,12 @@ function pageHasOpenLayer(): boolean {
     ) return true;
   }
   return false;
+}
+
+function nonModalDialog(el: HTMLElement): boolean {
+  if (el.getAttribute('aria-modal') === 'true') return false;
+  if (el instanceof HTMLDialogElement) return !el.matches(':modal');
+  return /^(alert)?dialog$/.test(el.getAttribute('role') ?? '');
 }
 
 function shows(el: HTMLElement): boolean {

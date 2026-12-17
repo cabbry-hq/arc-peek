@@ -45,7 +45,10 @@ export default defineContentScript({
         ]);
         if (Array.isArray(tiles) && ctx.isValid) await peeks.restore(tiles);
       };
-      if (document.documentElement) void restore();
+      // Once the page has its styles (the tiles take their scheme from it) and
+      // the background has seen this document commit, which drops the last
+      // document's rules: before that, a restored tile's new rule could go too.
+      if (document.readyState !== 'loading') void restore();
       else ctx.addEventListener(document, 'DOMContentLoaded', restore, { once: true });
       ctx.addEventListener(window, 'pageshow', (e) => {
         if (e.isTrusted && e.persisted) void restore();
@@ -150,11 +153,24 @@ export default defineContentScript({
 
     // Focus moving into a tile's page brings the tile to the front. Only this
     // frame sees it: the top document gets no event when focus goes from one
-    // tile's frame to another's.
+    // tile's frame to another's. Raising the tile takes focus out of the page
+    // for a moment, so what the user clicked into gets it back afterwards.
+    /** What has focus in this page while the tile comes forward; undefined otherwise. */
+    let focusing: Element | null | undefined;
+    ctx.addEventListener(window, 'focusin', (event) => {
+      if (event.isTrusted && focusing !== undefined) focusing = event.target as Element;
+    }, { capture: true });
     ctx.addEventListener(window, 'focus', (event) => {
-      if (event.isTrusted && event.target === window && insidePeek) {
-        void sendToBackground({ type: 'peek:focus' }).catch(() => {});
-      }
+      if (!event.isTrusted || event.target !== window || !insidePeek || focusing !== undefined) return;
+      const active = document.activeElement;
+      focusing = active && active !== document.body ? active : null;
+      void sendToBackground({ type: 'peek:focus' }).catch(() => {}).then(() => {
+        const element = focusing;
+        focusing = undefined;
+        if (element instanceof HTMLElement && element.isConnected && document.activeElement !== element) {
+          element.focus({ preventScroll: true });
+        }
+      });
     });
 
     ctx.addEventListener(window, 'keyup', (event) => {
@@ -192,6 +208,9 @@ export default defineContentScript({
           break;
         case 'peek:blocked':
           void peeks?.handleBlocked(message.peekId, message.url);
+          break;
+        case 'peek:traverse':
+          peeks?.find(message.peekId)?.traverse(message.delta);
           break;
         case 'peek:front':
           peeks?.find(message.peekId)?.bringToFront();
@@ -287,6 +306,9 @@ function originElement(event: Event): Element | null {
   return null;
 }
 
+/** How long after a press on the page its own scripts may still navigate the tab (as transient activation). */
+const ACTIVATION_MS = 5000;
+
 /**
  * Peeks live in the top frame: up to MAX_TILES floating tiles, and one modal
  * sheet over them. While a sheet is open no other peek opens.
@@ -371,9 +393,12 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
 
   // A peeked page on the host's own origin can run a frame-buster
   // (`top.location = self.location`) and take over the tab: Chrome blocks that
-  // only for cross-origin frames. The live frame can still do this while
-  // floating or minimized. Keep the guard in every mode, allowing user
-  // navigation (including clicks in the host and target=_top links).
+  // only for cross-origin frames. The event can't say which frame started the
+  // navigation, so while a sheet is open (the page behind it is inert) the tab
+  // navigates only when the user asked for it. Tiles stay open while the user
+  // works on the page, whose own scripts navigate too (a button's handler, a
+  // login redirect): then only a tile on the host's origin could be the
+  // frame-buster, and only without the user's activation.
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
   navigation?.addEventListener('currententrychange', (event) => {
     if ((event as Event & { navigationType: string }).navigationType !== 'replace') {
@@ -391,8 +416,24 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     // pushState / replaceState (SPA routers) don't leave the page.
     if (nav.hashChange || nav.destination.sameDocument) return;
     if (nav.navigationType === 'traverse' || nav.navigationType === 'reload') return;
+    if (sheets.size === 0) {
+      if (Date.now() - hostActivatedAt < ACTIVATION_MS) return;
+      if (!stack.some((view) => view.showsOrigin(location.origin))) return;
+    }
     nav.preventDefault();
   }, { signal: ctx.signal });
+  // The user's last press on the page itself. Not navigator.userActivation: a
+  // click inside a tile's page activates the host too, and the frame-buster of
+  // the page that click opened would then pass.
+  let hostActivatedAt = 0;
+  const activated = (event: Event) => {
+    if (event.isTrusted && !(event.target instanceof Element && event.target.localName === 'arc-peek-view')) {
+      hostActivatedAt = Date.now();
+    }
+  };
+  for (const type of ['pointerdown', 'keydown'] as const) {
+    ctx.addEventListener(window, type, activated, { capture: true, passive: true });
+  }
 
   const stackApi = {
     find: (id: string) => stack.find((view) => view.id === id),
@@ -412,6 +453,8 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       // also covers the context menu and the shortcut used inside a sheet,
       // which reach the top frame through the background.
       if (leaving || !settings || sheets.size > 0) return;
+      // The press that opened the peek was for the peek, not the page.
+      hostActivatedAt = 0;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
       const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
       const view = new PeekView({

@@ -106,6 +106,23 @@ try {
   assert.deepEqual(await clicks(), [2, 1], 'A came to the front');
   assert.equal(await run((await frames())[0], () => performance.timeOrigin), aDocument, 'coming to the front kept the page');
   assert.deepEqual((await state()).saved, ['?b', '?a'], 'and restores in front');
+  // Clicking into a field of the tile behind brings it forward, and the field
+  // keeps focus: what the user types lands there.
+  await run(fb, () => {
+    const field = document.createElement('input');
+    field.id = 'field';
+    field.style.cssText = 'position:fixed;left:0;bottom:0;width:60px;height:24px;margin:0';
+    document.body.append(field);
+  });
+  await click(650, 684); // B's field, where A doesn't cover it
+  await sleep(300);
+  await ff.key(context, 'h');
+  await ff.key(context, 'i');
+  await sleep(200);
+  assert.equal(await run(fb, () => document.getElementById('field').value), 'hi', 'typing reaches the field in the tile brought forward');
+  await click(1410, 300); // A back in front, as before
+  await sleep(300);
+  assert.deepEqual((await state()).saved, ['?b', '?a']);
 
   // 3. Each navigates on its own.
   await run(fa, () => history.pushState({}, '', '?a1'));

@@ -4,7 +4,7 @@ import type { SavedTile, ToBackground, ToContent } from '@/utils/messages';
 import { MAX_TILES, PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 import { rememberSurface } from '@/utils/surfaces';
-import { PUSH_EVENT, replacePushState } from '@/utils/tab-history';
+import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT, patchPageHistory } from '@/utils/tab-history';
 
 /**
  * Why sites "refused to connect" before 1.4: the old rule matched the exact
@@ -327,7 +327,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     case 'peek:prepare':
       if (!fromTop || !isWebUrl(message.url)) return false;
       return inTab(tabId, async () => {
-        const ready = await allowFramingInTab(tabId, message.peekId, message.url);
+        const ready = await allowFramingInTab(tabId, message.peekId, message.url, sender.url);
         if (message.restore) {
           const tiles = await savedTiles(tabId);
           const index = tiles.findIndex((tile) => tile.peekId === message.restore);
@@ -367,7 +367,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       if (!hasTab || !sender.frameId || !isWebUrl(message.state.url)) return false;
       return inTab(tabId, async () => {
         // The peek whose page is the sender's frame, whichever peek is on top.
-        const peekId = await pageOwner(tabId, sender.frameId!);
+        const peekId = await claimPage(tabId, sender.frameId!);
         if (!peekId) return false;
         return sendToTab(tabId, { type: 'peek:page', peekId, state: message.state });
       });
@@ -376,16 +376,22 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       return inTab(tabId, async () => {
         const frameId = sender.frameId!;
         // Only the page a peek shows, never a frame the user browses normally.
-        if (!(await pageOwner(tabId, frameId))) return false;
+        if (!(await claimPage(tabId, frameId))) return false;
         await browser.scripting.executeScript({
           target: { tabId, frameIds: [frameId] },
           world: 'MAIN',
           injectImmediately: true,
-          func: replacePushState,
-          args: [PUSH_EVENT],
+          func: patchPageHistory,
+          args: [PUSH_EVENT, TRAVERSE_EVENT, REPLACE_EVENT],
         });
         return true;
       }).catch(() => false);
+    case 'peek:traverse':
+      if (!hasTab || !sender.frameId || !Number.isInteger(message.delta)) return false;
+      return inTab(tabId, async () => {
+        const peekId = await pageOwner(tabId, sender.frameId!);
+        return !!peekId && sendToTab(tabId, { type: 'peek:traverse', peekId, delta: message.delta });
+      });
     case 'peek:control':
       if (!fromTop || (message.action.type === 'replace' && !isWebUrl(message.action.url))) return false;
       return inTab(tabId, async () => {
@@ -522,7 +528,14 @@ function recordedRuleIds(session: Record<string, unknown>) {
  * Resolves false if Chrome refused the rule: the peek then falls back instead
  * of showing a dead frame.
  */
-async function allowFramingInTab(tabId: number, peekId: string, url: string) {
+async function allowFramingInTab(tabId: number, peekId: string, url: string, hostUrl?: string) {
+  const host = hostUrl && URL.canParse(hostUrl) ? new URL(hostUrl).hostname : '';
+  const peeked = new URL(url).hostname;
+  // Tiles stay open while the user browses on, even to other sites. Frames
+  // the page itself loads keep their protection against being framed: only a
+  // peek of another site can afford that, since a page from the host's own
+  // site (or a subdomain) starts the peek's navigations under the host's name.
+  const sameSite = !host || peeked === host || peeked.endsWith(`.${host}`) || host.endsWith(`.${peeked}`);
   const peeks = await openPeeks(tabId);
   const ready = await inTab(RULES_QUEUE, async () => {
     let id = peeks[peekId];
@@ -560,7 +573,11 @@ async function allowFramingInTab(tabId: number, peekId: string, url: string) {
               // as an iframe. Ask the same way a tab would.
               requestHeaders: [{ header: 'sec-fetch-dest', operation: 'set', value: 'document' }],
             },
-            condition: { tabIds: [tabId], resourceTypes: ['sub_frame'] },
+            condition: {
+              tabIds: [tabId],
+              resourceTypes: ['sub_frame'],
+              ...(!sameSite && { excludedInitiatorDomains: [host] }),
+            },
           },
         ],
       });
@@ -714,7 +731,9 @@ async function hasPeeks(tabId: number) {
 }
 
 async function isOpen(tabId: number, peekId: string) {
-  return (await openPeeks(tabId))[peekId] != null;
+  const peeks = await openPeeks(tabId);
+  // Own keys only: a frame's id ("constructor") must not pass for a peek.
+  return Object.hasOwn(peeks, peekId) && typeof peeks[peekId] === 'number';
 }
 
 /** The peek whose own page is in frame `frameId` (never the top frame). */
@@ -722,6 +741,20 @@ async function pageOwner(tabId: number, frameId: number) {
   if (tabId < 0 || frameId <= 0) return null;
   const peekId = await storage.getItem<string>(pageOwnerKey(tabId, frameId));
   return peekId && (await isOpen(tabId, peekId)) ? peekId : null;
+}
+
+/**
+ * pageOwner, for the page's own messages: its script can start before
+ * onCommitted has recorded the frame, so a frame that is a peek's page by
+ * the frame tree is recorded here first.
+ */
+async function claimPage(tabId: number, frameId: number) {
+  const owner = await pageOwner(tabId, frameId);
+  if (owner || frameId <= 0) return owner;
+  const peek = await framePeek(tabId, frameId);
+  if (peek?.depth !== 0 || !(await isOpen(tabId, peek.peekId))) return null;
+  await setPageFrame(tabId, peek.peekId, frameId);
+  return peek.peekId;
 }
 
 /** Peek `peekId`'s page committed in frame `frameId`. */

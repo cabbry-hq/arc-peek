@@ -8,6 +8,8 @@ try {
   const page = await ctx.newPage();
   await page.goto('http://127.0.0.1:5180/corners.html');
   await page.evaluate(() => { document.querySelector('a').href = '/tab-history.html'; });
+  // Before the peek opens: opening it adds nothing either.
+  const start = await page.evaluate(() => history.length);
   const link = await page.locator('a').first().boundingBox();
   await page.keyboard.down('Shift');
   await page.mouse.click(link.x + 5, link.y + link.height / 2);
@@ -15,7 +17,6 @@ try {
   await page.waitForTimeout(2000);
   const peeked = () => page.frames().find((f) => f.url().includes('/tab-history.html'));
   check('peek opened', !!peeked());
-  const start = await page.evaluate(() => history.length);
   const where = () => new URL(peeked().url()).search + new URL(peeked().url()).hash;
   const step = async (label, fn, expected, wait = 1000) => {
     await peeked().evaluate(fn);
@@ -26,6 +27,12 @@ try {
   await step('fragment jump', () => document.getElementById('jump').click(), '?page=2#far', 400);
   await step('pushState', () => document.getElementById('spa').click(), '?route=spa', 400);
   await step('GET form', () => document.getElementById('search').requestSubmit(), '?q=arc');
+  const loadedAt = await peeked().evaluate(() => loadedAt);
+  await step('a link the page routes itself', () => document.getElementById('routed').click(), '?routed=1');
+  const routed = await peeked().evaluate(() => ({ errors: interceptErrors, loadedAt, routed: document.body.dataset.routed }));
+  check('the page’s intercept() ran, without a reload', routed.errors.length === 0 && routed.loadedAt === loadedAt && routed.routed === '1', JSON.stringify(routed));
+  await step('the page’s own history.back() walks the peek', () => document.getElementById('back').click(), '?q=arc');
+  check('and leaves the host page where it was', page.url().endsWith('/corners.html'), page.url());
   const end = await page.evaluate(() => history.length);
   check('nothing added to the tab’s history', end === start, start, '->', end);
 } finally {
