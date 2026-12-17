@@ -6,6 +6,7 @@ import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { controlPage, watchPageHistory } from './page-history';
 import { modernScrollbars } from './scrollbars';
+import { escapeClosesPeek } from './escape-layers';
 import { PeekView } from './peek-view';
 import { reportPageSurface } from './theme';
 
@@ -120,15 +121,16 @@ export default defineContentScript({
     });
 
     // ---- Escape ---------------------------------------------------------
-    // Escape in a peek closes it, even when the site also handles Escape:
-    // many sites call preventDefault on every Escape, which made it unreliable.
+    // Escape in a peek closes it, unless the page has something open that
+    // Escape would close (see escape-layers.ts); twice quickly always closes.
+    // Not preventDefault: many sites call it on every Escape.
     /** Cleared once the background says this tab isn't a fallback peek window. */
     let mayBePeekWindow = isTop;
     let escapeUpAfterClose = 0;
     ctx.addEventListener(window, 'keydown', (event) => {
       if (!event.isTrusted || event.key !== 'Escape' || event.isComposing) return;
       if (insidePeek) {
-        void sendToBackground({ type: 'peek:escape' });
+        if (escapeClosesPeek()) void sendToBackground({ type: 'peek:escape' });
       } else if (peeks?.handlesEscape()) {
         // Ours, not the page's: the page behind shouldn't also close a menu.
         event.preventDefault();

@@ -15,6 +15,7 @@ real sites. Install dependencies in this folder with
 | `hang.mjs`, `bust.mjs` | https upgrade that never answers; same-origin frame-buster | Throwaway Chromium |
 | `floating.mjs [extDir] [--reduced]` | Local sheet, floating tile, keyboard, resize, min-preview, hover, click to pin and iframe continuity | Throwaway headless Firefox |
 | `two-peeks.mjs [extDir]` | A sheet over a floating tile: separate addresses and history, Esc closes only the sheet, the tile keeps working, floating the sheet replaces the tile and is what restores | Throwaway headless Firefox, plus its own https server on localhost |
+| `escape.mjs [extDir]` | Escape closes the page's open dialog first and then the peek; an overlay that ignores Escape keeps the peek on single presses, a double press always closes it | Throwaway headless Firefox |
 | `firefox.mjs [extDir]` | Peek, header rule, Esc from inside, surface, add-on origin hidden from pages, window fallback, click-and-hold, no nested peeks, the click after a hold | Throwaway headless Firefox |
 
 Use `real-chrome.mjs` for reliable site results. The throwaway browser hits
