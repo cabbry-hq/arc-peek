@@ -132,8 +132,8 @@ export default function App() {
               value={settings.holdStyle}
               onValueChange={(holdStyle) => update({ holdStyle })}
               options={[
-                { value: 'fill', label: 'Fill' },
                 { value: 'ring', label: 'Ring' },
+                { value: 'fill', label: 'Fill' },
                 { value: 'spotlight', label: 'Spotlight' },
               ]}
             />

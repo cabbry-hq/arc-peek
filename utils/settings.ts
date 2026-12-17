@@ -36,7 +36,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   holdToPeek: true,
   holdDuration: 500,
-  holdStyle: 'fill',
+  holdStyle: 'ring',
   modifierClick: true,
   clickModifier: 'shift',
   animation: 'slideIn',

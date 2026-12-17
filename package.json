@@ -1,7 +1,7 @@
 {
   "name": "arc-peek",
   "description": "Preview links in a floating window, like Arc browser's Peek.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.11.2",
