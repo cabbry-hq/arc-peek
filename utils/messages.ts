@@ -1,10 +1,11 @@
 import type { Settings } from './settings';
 
-export type PageAction = { type: 'reload' } | { type: 'stop' } | { type: 'traverse'; key: string };
+export type PageAction = { type: 'reload' } | { type: 'stop' }
+  | { type: 'traverse'; key: string } | { type: 'replace'; url: string };
 export interface PageState {
   url: string;
   /** Present once the page's content script can handle commands. */
-  history?: { key?: string; back?: string; forward?: string };
+  history?: { key?: string; back?: string; forward?: string; replace?: boolean };
 }
 
 /** Messages sent from content scripts and extension pages to the background. */

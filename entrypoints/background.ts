@@ -303,7 +303,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         return sendToTab(tabId, { type: 'peek:page', peekId, state: message.state });
       });
     case 'peek:control':
-      if (!fromTop) return false;
+      if (!fromTop || (message.action.type === 'replace' && !isWebUrl(message.action.url))) return false;
       return inTab(tabId, async () => {
         if (message.peekId !== await activePeekId(tabId)) return false;
         const frameId = await storage.getItem<number>(pageKey(tabId));

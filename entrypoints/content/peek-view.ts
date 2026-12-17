@@ -2,6 +2,7 @@ import { createShadowRootUi, type ContentScriptContext } from '#imports';
 import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageState } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
+import { PeekHistory } from './peek-history';
 import { FloatingTile } from './floating-tile';
 import { schemeBehindSheet } from './theme';
 
@@ -93,8 +94,7 @@ export class PeekView {
   private frame!: HTMLIFrameElement;
   private address!: HTMLInputElement;
   private currentUrl: string;
-  private history?: PageState['history'];
-  private readonly entries = new Set<string>();
+  private readonly history = new PeekHistory();
   private closing: Promise<void> | null = null;
   private settings: Settings;
   /** Set when the site refused; the buttons then open that page, not the original link. */
@@ -260,21 +260,8 @@ export class PeekView {
     this.address.value = hostOf(this.currentUrl).replace(/^www\./i, '');
   }
 
-  // The browser interleaves frame and host history. Even a traversal by frame
-  // key can rewind a host SPA if it crosses a host pushState. Only offer keys
-  // seen since the host last changed entries, starting with the current page.
   hostEntryChanged() {
-    this.entries.clear();
-    if (this.history?.key) this.entries.add(this.history.key);
-    if (this.dialog) this.updateHistoryButtons();
-  }
-
-  private updateHistoryButtons() {
-    const { back, forward } = this.history ?? {};
-    this.button('back').disabled = !back || !this.entries.has(back);
-    this.button('forward').disabled = !forward || !this.entries.has(forward);
-    // Stopping goes to the page's own script too, so it needs the page.
-    this.button('reload').disabled = !this.history;
+    this.history.hostEntryChanged();
   }
 
   updatePage(state: PageState) {
@@ -284,9 +271,10 @@ export class PeekView {
     this.frame.title = `Peek: ${hostOf(this.currentUrl)}`;
     if (this.ui?.shadow.activeElement === this.address) this.address.value = this.currentUrl;
     else this.showHost();
-    this.history = this.blockedUrl ? undefined : state.history;
-    if (this.history?.key) this.entries.add(this.history.key);
-    this.updateHistoryButtons();
+    this.history.update(this.blockedUrl ? { url: this.blockedUrl } : state);
+    this.button('back').disabled = !this.history.canGo('back');
+    this.button('forward').disabled = !this.history.canGo('forward');
+    this.button('reload').disabled = !!this.blockedUrl || !state.history;
   }
 
   /**
@@ -354,15 +342,15 @@ export class PeekView {
       if (!event.isTrusted) return;
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
       if (action === 'back' || action === 'forward' || action === 'reload') {
-        const key = action === 'reload' ? undefined : this.history?.[action];
-        if (action !== 'reload' && (!key || !this.entries.has(key))) return;
-        const stop = action === 'reload' && dialog.hasAttribute('data-loading');
-        // The bar answers at once; the background confirms when the load ends.
-        if (stop) this.setLoading(false);
-        void sendToBackground({
-          type: 'peek:control', peekId: this.id,
-          action: key ? { type: 'traverse', key } : { type: stop ? 'stop' : 'reload' },
-        }).catch(() => {});
+        const command = action === 'reload'
+          ? { type: dialog.hasAttribute('data-loading') ? 'stop' : 'reload' } as const
+          : this.history.go(action);
+        if (!command) return;
+        if (command.type === 'stop') this.setLoading(false);
+        if (action === 'reload') this.history.cancel();
+        void sendToBackground({ type: 'peek:control', peekId: this.id, action: command })
+          .then((ok) => { if (ok === false) this.history.cancel(); })
+          .catch(() => this.history.cancel());
         return;
       }
       if (action === 'minimize') {

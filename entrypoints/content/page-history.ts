@@ -11,11 +11,12 @@ interface FrameNavigation extends EventTarget {
 const navigation = (window as Window & { navigation?: FrameNavigation }).navigation;
 
 export function watchPageHistory(ctx: ContentScriptContext) {
-  const report = () => {
+  const report = (event?: Event) => {
     const current = navigation?.currentEntry;
     const entries = navigation?.entries();
     const history = current && entries ? {
       key: current.key,
+      replace: (event as { navigationType?: string } | undefined)?.navigationType === 'replace',
       back: entries[current.index - 1]?.key,
       forward: entries[current.index + 1]?.key,
     } : {};
@@ -37,6 +38,10 @@ export function controlPage(action: PageAction) {
   if (action.type === 'stop') {
     // Also cancels a navigation of this frame that hasn't committed yet.
     window.stop();
+    return;
+  }
+  if (action.type === 'replace') {
+    location.replace(action.url);
     return;
   }
   // A stale key fails safely if the page changed while the command was in flight.

@@ -56,9 +56,12 @@ try {
   await sleep(300);
   assert.equal(await inside(() => location.search), '?two');
   await page(() => history.pushState({}, '', '#later'));
-  await click(102, 45); // crossing this boundary would also rewind the host SPA
+  await click(102, 45); // use the stored URL without rewinding the host SPA
   await sleep(300);
   assert.equal(await page(() => location.hash), '#later');
+  assert.equal(await inside(() => location.search), '?one');
+  await click(134, 45);
+  await sleep(350);
   assert.equal(await inside(() => location.search), '?two');
   const beforeReload = await inside(() => performance.timeOrigin);
   await click(980, 45);
