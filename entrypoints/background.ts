@@ -1,7 +1,7 @@
 import type { Browser } from 'wxt/browser';
 import { storage } from '#imports';
-import type { FloatingPeek, ToBackground, ToContent } from '@/utils/messages';
-import { PEEK_PAGE_PATH } from '@/utils/messages';
+import type { SavedTile, ToBackground, ToContent } from '@/utils/messages';
+import { MAX_TILES, PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 import { rememberSurface } from '@/utils/surfaces';
 import { PUSH_EVENT, replacePushState } from '@/utils/tab-history';
@@ -92,12 +92,12 @@ function netError(error: string) {
 const tabPeeksKey = (tabId: number) => `session:peek-tab:${tabId}` as const;
 type TabPeeks = Record<string, number>;
 /**
- * The tab's one floating tile, kept for the next document. Separate from the
- * document's frame/rule keys: a top-frame commit keeps it. `peekId` is the
- * peek that owns it; only that peek's release forgets it.
+ * The tab's floating tiles, back to front, kept for the next document.
+ * Separate from the document's frame/rule keys: a top-frame commit keeps them.
+ * Each entry's `peekId` is the peek that owns it; only that peek's release
+ * forgets it.
  */
 const floatingKey = (tabId: number) => `session:peek-floating:${tabId}` as const;
-type SavedFloating = FloatingPeek & { peekId?: string };
 /** The frame of peek `peekId`'s actual page, not the extension wrapper. Survives worker suspension. */
 const pageKey = (tabId: number, peekId: string) => `session:peek-page:${tabId}:${peekId}` as const;
 /** The reverse of pageKey: which peek's page is in frame `frameId`. */
@@ -300,24 +300,28 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       // The worker is the one writer, so two settings pages can't lose edits.
       return writeSettings(message.patch);
     case 'peek:restore':
-      if (!fromTop || !sender.url || !isWebUrl(sender.url)) return null;
-      return inTab(tabId, async () => {
-        const saved = await storage.getItem<SavedFloating>(floatingKey(tabId));
-        if (!saved) return null;
-        const { peekId: _owner, ...state } = saved;
-        return state satisfies FloatingPeek;
-      });
+      if (!fromTop || !sender.url || !isWebUrl(sender.url)) return [];
+      return inTab(tabId, () => savedTiles(tabId));
     case 'peek:save':
       if (!fromTop) return false;
       return inTab(tabId, async () => {
-        const { peekId, state } = message;
+        const { peekId, state, front } = message;
         if (!(await isOpen(tabId, peekId))) return false;
-        if (state) {
-          // One tile per tab: the latest to float owns the snapshot.
-          if (isWebUrl(state.url)) await storage.setItem<SavedFloating>(floatingKey(tabId), { ...state, peekId });
-        } else if (await floatingOwner(tabId) === peekId) {
-          await storage.removeItem(floatingKey(tabId));
+        const tiles = await savedTiles(tabId);
+        const index = tiles.findIndex((tile) => tile.peekId === peekId);
+        if (!state) {
+          if (index === -1) return true;
+          tiles.splice(index, 1);
+        } else if (isWebUrl(state.url)) {
+          // A new tile, or one brought to the front, goes last: it restores on top.
+          const entry = { ...state, peekId };
+          if (index === -1) tiles.push(entry);
+          else if (front) {
+            tiles.splice(index, 1);
+            tiles.push(entry);
+          } else tiles[index] = entry;
         }
+        await saveTiles(tabId, tiles);
         return true;
       });
     case 'peek:prepare':
@@ -325,11 +329,15 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       return inTab(tabId, async () => {
         const ready = await allowFramingInTab(tabId, message.peekId, message.url);
         if (message.restore) {
-          const saved = await storage.getItem<SavedFloating>(floatingKey(tabId));
-          // A failed restore has no open owner to clear its snapshot on close.
-          if (!ready) await storage.removeItem(floatingKey(tabId));
-          // The restored tile takes over the snapshot its last document's tile left.
-          else if (saved) await storage.setItem<SavedFloating>(floatingKey(tabId), { ...saved, peekId: message.peekId });
+          const tiles = await savedTiles(tabId);
+          const index = tiles.findIndex((tile) => tile.peekId === message.restore);
+          if (index !== -1) {
+            // A failed restore has no open owner to clear its snapshot on close.
+            if (!ready) tiles.splice(index, 1);
+            // The restored tile takes over the snapshot its last document's tile left.
+            else tiles[index] = { ...tiles[index]!, peekId: message.peekId };
+            await saveTiles(tabId, tiles);
+          }
         }
         return ready;
       });
@@ -338,7 +346,9 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       return inTab(tabId, async () => {
         // Each peek removes its own rule and state, never another's.
         if (await isOpen(tabId, message.peekId)) {
-          if (await floatingOwner(tabId) === message.peekId) await storage.removeItem(floatingKey(tabId));
+          const tiles = await savedTiles(tabId);
+          const rest = tiles.filter((tile) => tile.peekId !== message.peekId);
+          if (rest.length !== tiles.length) await saveTiles(tabId, rest);
           await releasePeek(tabId, message.peekId);
         }
         return true;
@@ -389,9 +399,20 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
           type: 'peek:control', action: message.action,
         } satisfies ToContent, { frameId }).catch(() => false);
       });
+    case 'peek:focus':
+      if (!hasTab || !sender.frameId || !(await hasPeeks(tabId))) return false;
+      return inTab(tabId, async () => {
+        const peekId = (await framePeek(tabId, sender.frameId!))?.peekId;
+        return !!peekId && sendToTab(tabId, { type: 'peek:front', peekId });
+      });
     case 'peek:escape':
-      if (!(await hasPeeks(tabId))) return false;
-      return sendToTab(tabId, { type: 'peek:close-top' });
+      if (!hasTab || !(await hasPeeks(tabId))) return false;
+      return inTab(tabId, async () => {
+        // The peek whose page has focus, which need not be the top one: with
+        // several tiles open, Escape closes the tile the user is in.
+        const peekId = sender.frameId ? (await framePeek(tabId, sender.frameId))?.peekId : undefined;
+        return sendToTab(tabId, { type: 'peek:close-top', peekId });
+      });
     case 'peek:upgrade-timeout': {
       // The peek page timed this itself: an http-only site can hang on the
       // https attempt instead of failing.
@@ -711,9 +732,23 @@ async function setPageFrame(tabId: number, peekId: string, frameId: number) {
   await storage.setItem(pageOwnerKey(tabId, frameId), peekId);
 }
 
-/** The peek that owns the tab's floating snapshot, if any. */
-async function floatingOwner(tabId: number) {
-  return (await storage.getItem<SavedFloating>(floatingKey(tabId)))?.peekId ?? null;
+/**
+ * The tab's saved tiles, back to front. Before several tiles, the key held
+ * one tile as a bare object: that reads as a list of one.
+ */
+async function savedTiles(tabId: number): Promise<SavedTile[]> {
+  const saved = await storage.getItem<unknown>(floatingKey(tabId));
+  const list = Array.isArray(saved) ? saved : saved && typeof saved === 'object' ? [saved] : [];
+  return list.filter((tile): tile is SavedTile =>
+    !!tile && typeof tile.peekId === 'string' && typeof tile.url === 'string' && isWebUrl(tile.url)
+    && !!tile.box && !!tile.corner && !!tile.history);
+}
+
+async function saveTiles(tabId: number, tiles: SavedTile[]) {
+  if (tiles.length === 0) await storage.removeItem(floatingKey(tabId));
+  // The page closes the tile used least recently past MAX_TILES; this only
+  // keeps a stray save from growing the list.
+  else await storage.setItem<SavedTile[]>(floatingKey(tabId), tiles.slice(-MAX_TILES));
 }
 
 /**
@@ -722,12 +757,19 @@ async function floatingOwner(tabId: number) {
  */
 async function frameDepth(tabId: number, start: number) {
   if (!(await hasPeeks(tabId))) return null; // most frames: no peek open
+  return (await framePeek(tabId, start))?.depth ?? null;
+}
+
+/** The peek frame `start` is inside, and how deep (as frameDepth); null outside peeks. */
+async function framePeek(tabId: number, start: number) {
   let frameId = start;
   for (let depth = 0; frameId > 0 && depth < 32; depth++) {
-    if (await storage.getItem(directFrameKey(tabId, frameId))) return depth;
+    const direct = await storage.getItem<PeekFrame>(directFrameKey(tabId, frameId));
+    if (direct) return { depth, peekId: direct.id };
     const frame = await browser.webNavigation.getFrame({ tabId, frameId }).catch(() => null);
     if (!frame || frame.parentFrameId < 0) return null;
-    if (await peekOwningFrame(tabId, frame.parentFrameId)) return depth;
+    const wrapped = await peekOwningFrame(tabId, frame.parentFrameId);
+    if (wrapped) return { depth, peekId: wrapped.id };
     frameId = frame.parentFrameId;
   }
   return null;

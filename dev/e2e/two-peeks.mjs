@@ -203,7 +203,8 @@ try {
   await sleep(700);
   assert.equal((await bars())[0].tile, 'mini', 'hovering the thumbnail leaves it small');
 
-  // 5. Floating a second peek closes the first: one tile, and it is what persists.
+  // 5. Floating a second peek adds a tile: the thumbnail keeps running, and
+  // both are what restores.
   await peekLink('/test-page.html?second');
   await sleep(1000);
   assert.equal((await frames()).length, 2);
@@ -211,16 +212,17 @@ try {
   await click(1274, 45); // sheet minimize
   await sleep(600);
   all = await frames();
-  assert.equal(all.length, 1, 'the older tile closed');
-  assert.equal(all[0].url, 'http://127.0.0.1:5180/test-page.html?second');
-  assert.deepEqual((await bars()).map((bar) => bar.tile), ['floating']);
-  assert.deepEqual(await state(), { rules: 1, peeks: 1, hosts: ['127.0.0.1'] });
+  assert.equal(all.length, 2, 'the older tile stays');
+  assert.equal(shown(all[0]).url, `${OTHER}?t2`);
+  assert.equal(all[1].url, 'http://127.0.0.1:5180/test-page.html?second');
+  assert.deepEqual((await bars()).map((bar) => bar.tile), ['mini', 'floating']);
+  assert.deepEqual(await state(), { rules: 2, peeks: 2, hosts: ['127.0.0.1', 'localhost'] });
   await ff.bidi('browsingContext.reload', { context, wait: 'complete' });
-  await sleep(800);
-  all = await frames();
-  assert.equal(all.length, 1);
-  assert.equal(all[0].url, 'http://127.0.0.1:5180/test-page.html?second', 'the new tile is the one restored');
-  console.log('PASS tile → sheet over it → separate navigation → Escape → tile works → float replaces tile → restore');
+  await sleep(1500);
+  assert.equal((await frames()).length, 2);
+  assert.deepEqual((await bars()).map((bar) => bar.tile), ['mini', 'floating'], 'both tiles are restored');
+  assert.deepEqual(await addresses(), [`${OTHER}?t2`, 'http://127.0.0.1:5180/test-page.html?second']);
+  console.log('PASS tile → sheet over it → separate navigation → Escape → tile works → float adds a tile → both restore');
 } finally {
   await ff.close();
   server.close();

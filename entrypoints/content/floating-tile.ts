@@ -1,4 +1,4 @@
-import type { TileState } from '@/utils/messages';
+import { MAX_TILES, type TileState } from '@/utils/messages';
 
 type Box = TileState['box'];
 type Mode = 'sheet' | 'floating' | 'mini';
@@ -11,11 +11,62 @@ const KEEP_X = 120;
 const KEEP_Y = 8;
 const MIN_WIDTH = 320;
 const MIN_HEIGHT = 220;
+/** How far down and left a new tile lands from one already in its spot. */
+const CASCADE = 32;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
 // A fast pull, a small overshoot, then settle. Only the compositor transform
 // moves during a snap, so the page keeps its layout (and its scroll position).
 const SPRING = 'linear(0, .09 5%, .32 12%, .6 20%, .81 29%, .95 39%, 1.016 52%, 1.022 60%, 1.006 79%, 1)';
+
+/**
+ * The tiles of one tab, so each can make room for the others:
+ * - A tile that floats where a full-size tile already is lands CASCADE px
+ *   down and to the left of it, again while that spot is taken too.
+ * - Thumbnails in the same corner stack along the side edge, away from the
+ *   corner (down from a top corner, up from a bottom one), GAP apart. The
+ *   first to arrive in a corner sits in it; the others close up when one leaves.
+ */
+export class TileLayout {
+  private readonly tiles = new Set<FloatingTile>();
+  private arrivals = 0;
+
+  add(tile: FloatingTile) {
+    this.tiles.add(tile);
+  }
+
+  delete(tile: FloatingTile) {
+    this.tiles.delete(tile);
+    this.reflow(tile);
+  }
+
+  others(tile: FloatingTile) {
+    return [...this.tiles].filter((other) => other !== tile);
+  }
+
+  /** Orders thumbnails within a corner; `at` keeps a restored thumbnail's place. */
+  arrive(at?: number) {
+    this.arrivals = Math.max(this.arrivals, at ?? this.arrivals + 1);
+    return at ?? this.arrivals;
+  }
+
+  /** How far `tile`'s thumbnail sits from its corner, along the side edge. */
+  offset(tile: FloatingTile) {
+    const slot = tile.slot;
+    let offset = 0;
+    for (const other of this.others(tile)) {
+      const at = other.slot;
+      if (slot && at && at.arrival < slot.arrival && at.corner.right === slot.corner.right
+        && at.corner.bottom === slot.corner.bottom) offset += other.thumbSize().height + GAP;
+    }
+    return offset;
+  }
+
+  /** Puts the other thumbnails where they now belong. */
+  reflow(except: FloatingTile) {
+    for (const other of this.others(except)) other.reflow();
+  }
+}
 
 /** A box describes the live page. The toolbar sits just above it. */
 export class FloatingTile {
@@ -25,6 +76,8 @@ export class FloatingTile {
   private corner: Corner = { right: true, bottom: false };
   /** The corner the thumbnail first took. Expanding there puts the tile back where it was. */
   private shrunkTo?: Corner;
+  /** While a thumbnail: its corner, and when it arrived there (see TileLayout). */
+  slot?: { corner: Corner; arrival: number };
   private motion?: Animation;
   private readonly events = new AbortController();
   private gesture?: AbortController;
@@ -41,7 +94,9 @@ export class FloatingTile {
     private readonly stage: HTMLElement,
     private readonly onModal: (modal: boolean) => void,
     private readonly onChange: () => void,
+    private readonly layout: TileLayout,
   ) {
+    layout.add(this);
     this.grip = dialog.querySelector('.grip')!;
     this.thumb = dialog.querySelector('.thumbnail')!;
     const { signal } = this.events;
@@ -81,6 +136,29 @@ export class FloatingTile {
     return this.mode === 'sheet';
   }
 
+  /** The box of a tile showing at full size, for the others to stay clear of. */
+  get fullBox(): Box | null {
+    return this.mode === 'floating' ? this.box : null;
+  }
+
+  /**
+   * Brings the tile in front of the other tiles. The top layer stacks in the
+   * order elements entered it, whatever their z-index, so the popover is shown
+   * again. Hidden and shown in one task, the page never lays it out hidden:
+   * the frame keeps its document and scroll position.
+   */
+  raise() {
+    if (this.modal || !this.dialog.matches(':popover-open')) return;
+    // A popover hidden with focus inside hands focus back to what had it
+    // before the popover showed, maybe another tile's page, which would then
+    // come to the front in turn. Take focus out first, and put it back.
+    const focused = this.focused;
+    if (focused instanceof HTMLElement) focused.blur();
+    this.dialog.hidePopover();
+    this.dialog.showPopover();
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  }
+
   /** The bar's height changed (compact title bar); `strip` takes the grip's place when set. */
   setBar(height: number, strip: HTMLElement | null) {
     this.bar = height;
@@ -97,11 +175,12 @@ export class FloatingTile {
 
   snapshot(): TileState | null {
     if (this.modal) return null;
-    return { mode: this.mode === 'floating' ? 'floating' : 'mini', box: this.box, corner: this.corner };
+    const { box, corner, slot } = this;
+    return { mode: this.mode === 'floating' ? 'floating' : 'mini', box, corner, arrival: slot?.arrival };
   }
 
   /** Open directly as a popover, without a modal frame, animation or focus grab. */
-  restore({ mode, box, corner }: TileState) {
+  restore({ mode, box, corner, arrival }: TileState) {
     this.dialog.popover = 'manual';
     this.dialog.showPopover();
     this.onModal(false);
@@ -109,6 +188,9 @@ export class FloatingTile {
     this.box = this.fit(box);
     this.corner = corner;
     this.shrunkTo = { ...corner };
+    if (mode === 'mini' && typeof arrival === 'number') {
+      this.slot = { corner: { ...corner }, arrival: this.layout.arrive(arrival) };
+    }
     this.render();
   }
 
@@ -116,6 +198,8 @@ export class FloatingTile {
     this.endDrag();
     this.events.abort();
     this.motion?.cancel();
+    this.slot = undefined;
+    this.layout.delete(this);
   }
 
   toggle() {
@@ -148,14 +232,15 @@ export class FloatingTile {
       this.onModal(false);
       dialog.popover = 'manual';
       dialog.showPopover();
-      // First float: the top-right corner, inside the viewport.
+      // First float: the top-right corner, inside the viewport, clear of
+      // the tiles already there.
       const width = Math.round(Math.min(760, dialog.clientWidth * 0.55));
-      this.box = this.fit(this.box ?? {
+      this.box = this.clearOfOthers(this.fit(this.box ?? {
         x: dialog.clientWidth - GAP - width,
         y: GAP + this.bar,
         width,
         height: Math.round(Math.min(720, dialog.clientHeight * 0.68)),
-      });
+      }));
       // Straight from the sheet to the thumbnail: the corner nearest the tile.
       if (mode === 'mini') this.nearestCorner(this.box);
     } else if (mode === 'sheet') {
@@ -178,6 +263,18 @@ export class FloatingTile {
       this.thumb.focus({ preventScroll: true });
     }
     this.animateFrom(from);
+  }
+
+  /** `box`, moved down and left until no other full-size tile has its spot. */
+  private clearOfOthers(box: Box) {
+    const taken = (at: Box) => this.layout.others(this).some((other) => {
+      const box = other.fullBox;
+      return !!box && Math.abs(box.x - at.x) < CASCADE / 2 && Math.abs(box.y - at.y) < CASCADE / 2;
+    });
+    for (let i = 0; i < MAX_TILES && taken(box); i++) {
+      box = this.fit({ ...box, x: box.x - CASCADE, y: box.y + CASCADE });
+    }
+    return box;
   }
 
   private fit(box: Box) {
@@ -223,25 +320,53 @@ export class FloatingTile {
     });
   }
 
-  private thumbnail() {
+  /** The thumbnail's size: the tile scaled down. */
+  thumbSize() {
     const { width, height } = this.box;
     const w = this.dialog.clientWidth;
     const h = this.dialog.clientHeight;
     // About a quarter of the viewport on a phone. Cap it on a desktop.
     const scale = Math.min(0.55, Math.min(264, w * 0.27) / width, Math.min(188, h * 0.24) / height);
+    return { width: width * scale, height: height * scale };
+  }
+
+  private thumbnail() {
+    const { width, height } = this.thumbSize();
+    const w = this.dialog.clientWidth;
+    const h = this.dialog.clientHeight;
+    const offset = this.layout.offset(this);
     return {
-      x: this.corner.right ? w - GAP - width * scale : GAP,
-      y: this.corner.bottom ? h - GAP - height * scale : GAP,
-      width: width * scale, height: height * scale,
+      x: this.corner.right ? w - GAP - width : GAP,
+      y: this.corner.bottom ? h - GAP - height - offset : GAP + offset,
+      width, height,
     };
+  }
+
+  /** Another thumbnail came or went: move along the edge to this one's place. */
+  reflow() {
+    if (this.mode !== 'mini' || this.gesture) return;
+    const box = this.thumbnail();
+    // Still in place: leave a running animation alone.
+    if (this.thumb.style.transform === `translate(${box.x}px, ${box.y}px)`) return;
+    const from = this.stage.getBoundingClientRect();
+    this.motion?.cancel();
+    this.placeThumb(box);
+    this.animateFrom(from);
   }
 
   private render() {
     // Committed geometry only. Pointer moves during a drag bypass render().
     this.onChange();
     this.motion?.cancel();
-    const { stage, mode, dialog } = this;
+    const { stage, mode, dialog, corner } = this;
     stage.inert = mode === 'mini';
+    const slot = this.slot;
+    if (mode !== 'mini') this.slot = undefined;
+    // A thumbnail new to its corner joins the end of the corner's stack.
+    else if (!slot || slot.corner.right !== corner.right || slot.corner.bottom !== corner.bottom) {
+      this.slot = { corner: { ...corner }, arrival: this.layout.arrive() };
+    }
+    this.layout.reflow(this);
     if (this.modal) {
       delete dialog.dataset.tile;
       stage.style.width = stage.style.height = stage.style.transform = '';

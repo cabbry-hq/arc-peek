@@ -1,9 +1,9 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
-import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type FloatingPeek, type PageState } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageState, type SavedTile } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
 import { PeekHistory } from './peek-history';
-import { FloatingTile } from './floating-tile';
+import { FloatingTile, type TileLayout } from './floating-tile';
 import { MENU_ICONS, PeekMenu } from './peek-menu';
 import { schemeBehindSheet } from './theme';
 
@@ -68,11 +68,16 @@ interface PeekViewOptions {
   originRect: DOMRect | null;
   /** Opened from the keyboard: appear at once, no animation. */
   instant?: boolean;
-  restore?: FloatingPeek;
+  /** A tile saved by the tab's last document, to reopen as it was. */
+  restore?: SavedTile;
   settings: Settings;
+  /** Shared by the tab's tiles, to keep out of each other's way. */
+  layout: TileLayout;
   /** The peek became a modal sheet (true) or a floating tile (false). */
   onModal: (view: PeekView, modal: boolean) => void;
   onClosed: (view: PeekView) => void;
+  /** The user reached for this tile: move it to the front. False if it already was. */
+  toFront: (view: PeekView) => boolean;
   /** The header rule couldn't be installed: the page would refuse to show. */
   onRefused: (view: PeekView) => void;
 }
@@ -221,7 +226,7 @@ export class PeekView {
     }, () => {
       if (this.dialog.dataset.tile === 'mini') this.menu.dismiss();
       this.save();
-    });
+    }, this.options.layout);
     this.tile.setBar(this.menu.barHeight, this.menu.strip);
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
@@ -248,7 +253,7 @@ export class PeekView {
     const [, ready] = await Promise.all([
       this.animateIn().then(settle),
       sendToBackground<boolean>({
-        type: 'peek:prepare', peekId: this.id, url: this.url, restore: !!this.options.restore,
+        type: 'peek:prepare', peekId: this.id, url: this.url, restore: this.options.restore?.peekId,
       }).catch(() => false),
     ]);
     this.stage.style.willChange = 'auto'; // landed: free the compositor layer
@@ -299,13 +304,21 @@ export class PeekView {
     this.address.value = hostOf(this.currentUrl).replace(/^www\./i, '');
   }
 
-  private save() {
+  /** `front`: the tile came to the front, and should restore there too. */
+  private save(front = false) {
     if (this.closing || !this.tile) return;
     const tile = this.tile.snapshot();
     if (!tile && !this.saved) return;
     this.saved = !!tile;
     const state = tile && { ...tile, url: this.currentUrl, history: this.history.snapshot() };
-    void sendToBackground({ type: 'peek:save', peekId: this.id, state }).catch(() => {});
+    void sendToBackground({ type: 'peek:save', peekId: this.id, state, front }).catch(() => {});
+  }
+
+  /** The user reached for this tile: in front of the other tiles, now and after a reload. */
+  bringToFront() {
+    if (this.closing || !this.tile || this.tile.modal || !this.options.toFront(this)) return;
+    this.tile.raise();
+    this.save(true);
   }
 
   hostEntryChanged() {
@@ -425,6 +438,14 @@ export class PeekView {
         void this.close();
       }
     });
+
+    // The tile the user reaches for comes to the front. Focus moving into its
+    // page fires nothing out here: the page reports it (peek:front).
+    const toFront = (event: Event) => {
+      if (event.isTrusted) this.bringToFront();
+    };
+    dialog.addEventListener('pointerdown', toFront, { capture: true });
+    dialog.addEventListener('focusin', toFront);
 
     // Click on the backdrop (outside the panel) closes. Require the press to
     // start there too, so ending a resize drag outside the panel doesn't.
