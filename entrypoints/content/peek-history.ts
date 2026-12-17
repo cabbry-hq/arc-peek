@@ -1,6 +1,7 @@
 import type { FloatingPeek, PageAction, PageState } from '@/utils/messages';
 
-type Entry = { url: string; key?: string };
+/** `crossed`: the host added an entry since, so `key` is no safe shortcut any more. */
+type Entry = { url: string; key?: string; crossed?: boolean };
 type Direction = 'back' | 'forward';
 
 /** The preview's history spans origins. A native key is only a shortcut to
@@ -28,7 +29,9 @@ export class PeekHistory {
   // and so can one across an entry another peek's page added. Keep the URLs,
   // but never traverse to a key from before that boundary.
   hostEntryChanged() {
-    for (const entry of this.entries) entry.key = undefined;
+    // The key still names the entry (a same-URL pushState after it is a new
+    // step); it just can't be traversed to.
+    for (const entry of this.entries) entry.crossed = true;
   }
 
   /** True when the page added an entry to the tab's history. */
@@ -40,7 +43,13 @@ export class PeekHistory {
     let added = false;
     const { key } = history;
     const current = this.entries[this.index];
-    if (history.push) this.pushing = this.replacing === undefined;
+    if (history.push) {
+      // From the page still showing (not the one Back or Forward is loading):
+      // a new step, and the pending one never came (a 204, a failed load).
+      const target = this.replacing === undefined ? undefined : this.entries[this.replacing];
+      if (target && current && url === current.url && url !== target.url) this.replacing = undefined;
+      this.pushing = this.replacing === undefined;
+    }
     else if (history.push === false) this.pushing = false;
     const known = key ? this.entries.findIndex((entry) => entry.key === key) : -1;
     if (this.pushing && current && current.url !== url) {
@@ -65,7 +74,9 @@ export class PeekHistory {
       this.entries.length = this.index;
       added = true;
     }
-    this.entries[this.index] = { url, key };
+    // The same entry reported again keeps its mark (see hostEntryChanged).
+    const kept = this.entries[this.index];
+    this.entries[this.index] = { url, key, ...(kept?.crossed && key && kept.key === key && { crossed: true }) };
     return added;
   }
 
@@ -99,9 +110,9 @@ export class PeekHistory {
     if (!this.canGo(direction)) return;
     const delta = typeof direction === 'number' ? direction : direction === 'back' ? -1 : 1;
     const target = this.index + delta;
-    const { key, url } = this.entries[target]!;
+    const { key, url, crossed } = this.entries[target]!;
     const adjacent = delta === -1 ? this.page?.back : delta === 1 ? this.page?.forward : undefined;
-    if (key && key === adjacent) return { type: 'traverse', key };
+    if (key && !crossed && key === adjacent) return { type: 'traverse', key };
     this.replacing = target;
     this.pushing = false;
     return { type: 'replace', url };

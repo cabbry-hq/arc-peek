@@ -84,4 +84,25 @@ step(a, { push: true });
 step(a, { push: false });
 step(a + '?param', { replace: true });
 assert.deepEqual(failing.snapshot(), { urls: [a + '?param', b, c, d], index: 0 }, 'a refused push replaces nothing but the entry');
+// A push from the page still showing supersedes a Back that never came, even
+// before the background reports the failure.
+const quick = new PeekHistory();
+const go = (url, rest) => quick.update({ url, history: { key: 'only', ...rest } });
+go(a);
+go(a, { push: true });
+go(b, { replace: true });
+assert.deepEqual(quick.go('back'), { type: 'replace', url: a });
+go(b, { push: true }); // still on b: the Back to a got a 204
+go(c, { replace: true });
+assert.deepEqual(quick.snapshot(), { urls: [a, b, c], index: 2 }, 'a push supersedes a pending Back');
+
+// After the host adds an entry, a same-URL pushState is still a new step;
+// only the traversal across the host's entry is off.
+const modal = new PeekHistory();
+modal.update({ url: a, history: { key: 'page' } });
+modal.hostEntryChanged();
+modal.update({ url: a, history: { key: 'page' } }); // reported again: still crossed
+assert.equal(modal.update({ url: a, history: { key: 'modal', back: 'page' } }), true, 'the modal is a new step');
+assert.deepEqual(modal.snapshot(), { urls: [a, a], index: 1 });
+assert.deepEqual(modal.go('back'), { type: 'replace', url: a }, 'reloaded, never traversed across the host');
 console.log('PASS native history, cross-site traversal, branching and host isolation; converted pushes; failed steps');

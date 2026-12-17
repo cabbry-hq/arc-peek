@@ -15,8 +15,8 @@ import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT, patchPageHistory } from '@/u
  * Now the rule is scoped to the tab and to who starts the navigation, not to
  * the URL: while a peek is open in a tab, a sub-frame response has its
  * anti-framing headers removed, whatever URL it ends up on, when the peek page
- * started the load, or a page from a site the peek has shown (a link clicked
- * in it, a frame it embeds). Other frames in the tab keep their protection.
+ * started the load, or the page the peek shows now (a link clicked in it, a
+ * frame it embeds). Other frames in the tab keep their protection.
  * The rule is removed when the peek closes, the tab navigates, or the tab
  * closes. A peek of the host's own site has to cover that site's frames too.
  *
@@ -615,24 +615,26 @@ async function allowFramingInTab(tabId: number, peekId: string, url: string) {
 }
 
 /**
- * The header rule of peek `peekId` also covers frames that pages from
- * `hostname` (and its subdomains) load, once the peek has shown one: a link
- * clicked there is a navigation that page starts. Frames other sites in the
- * tab start (the host page's own, or a frame of a second site it nests) keep
- * their protection.
+ * The header rule of peek `peekId` covers frames that the peek page loads,
+ * and those a page from `hostname` (and its subdomains) loads: the page the
+ * peek shows now, whose clicked links are navigations it starts. Frames
+ * other sites in the tab start (the host page's own, or a frame of a second
+ * site it nests) keep their protection, and so do a site's once the peek has
+ * moved on from it.
  */
 async function allowInitiator(tabId: number, peekId: string, hostname: string) {
   const id = (await openPeeks(tabId))[peekId];
   if (id == null) return;
+  const initiatorDomains = [...new Set([EXTENSION_HOST, hostname])];
   await inTab(RULES_QUEUE, async () => {
     const rule = (await browser.declarativeNetRequest.getSessionRules()).find((each) => each.id === id);
     const domains = rule?.condition.initiatorDomains;
-    if (!rule || !domains || domains.includes(hostname)) return;
+    if (!rule || !domains || domains.join() === initiatorDomains.join()) return;
     await browser.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [id],
-      addRules: [{ ...rule, condition: { ...rule.condition, initiatorDomains: [...domains, hostname] } }],
+      addRules: [{ ...rule, condition: { ...rule.condition, initiatorDomains } }],
     });
-  }).catch((error) => console.error('[Arc Peek] could not widen the header rule', error));
+  }).catch((error) => console.error('[Arc Peek] could not point the header rule at the page', error));
 }
 
 /**

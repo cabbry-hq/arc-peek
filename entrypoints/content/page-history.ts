@@ -118,7 +118,10 @@ export function controlPage(action: PageAction) {
   if (action.type === 'replace') {
     // Only ever a page the peek showed before: never javascript: or the like.
     if (!/^https?:/i.test(action.url)) return;
-    location.replace(action.url);
+    // From the page's world, like any navigation the page starts: Firefox
+    // credits one the content script starts to no site, and the header rule
+    // (which covers only the sites the peek shows) would miss it.
+    replace(action.url);
     return;
   }
   // A stale key fails safely if the page changed while the command was in flight.

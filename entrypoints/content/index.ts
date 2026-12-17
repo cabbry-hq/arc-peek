@@ -171,11 +171,16 @@ export default defineContentScript({
       void sendToBackground({ type: 'peek:focus' }).catch(() => {}).then(() => {
         const element = focusing;
         focusing = undefined;
-        // Only while focus is still in this page: the user may have moved on.
-        // (A click on text needs nothing: the tile hands focus back to its frame.)
-        if ((element instanceof HTMLElement || element instanceof SVGElement) && document.hasFocus()
-          && element.isConnected && deepActiveElement() !== element) {
-          element.focus({ preventScroll: true });
+        if (!(element instanceof HTMLElement || element instanceof SVGElement)) return;
+        const restore = () => {
+          if (element.isConnected && deepActiveElement() !== element) element.focus({ preventScroll: true });
+        };
+        // Only once focus is back in this page (through the peek page, a
+        // moment later): if it doesn't come, the user has moved on.
+        if (document.hasFocus()) restore();
+        else {
+          window.addEventListener('focus', restore, { once: true });
+          setTimeout(() => window.removeEventListener('focus', restore), FOCUS_BACK_MS);
         }
       });
     });
@@ -313,6 +318,9 @@ function originElement(event: Event): Element | null {
   return null;
 }
 
+/** How long a tile's page waits for focus to come back after its tile came forward. */
+const FOCUS_BACK_MS = 500;
+
 /**
  * Peeks live in the top frame: up to MAX_TILES floating tiles, and one modal
  * sheet over them. While a sheet is open no other peek opens.
@@ -330,12 +338,13 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
 
   /** Saved tiles waiting for the sheet to go (see restore). */
   let pendingRestore: SavedTile[] | null = null;
+  /** The saved tiles (by their last peek's id) this page has already brought back. */
+  const restored = new Set<string>();
   const syncScrollLock = () => {
     if (sheets.size === 0 && pendingRestore) {
       const tiles = pendingRestore;
       pendingRestore = null;
-      // The sheet's own tile, if it floated, stays open beside them.
-      queueMicrotask(() => void restoreLater(tiles));
+      queueMicrotask(() => void stackApi.restore(tiles));
     }
     if (sheets.size > 0) scrollLock ??= lockScroll();
     else {
@@ -383,14 +392,6 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     syncScrollLock();
   };
 
-  const restoreLater = async (tiles: SavedTile[]) => {
-    const run = ++restoring;
-    for (const tile of tiles) {
-      if (run !== restoring || leaving || sheets.size > 0) return;
-      await stackApi.open(tile.url, null, { instant: true, restore: tile });
-    }
-  };
-
   const closeAll = () => {
     for (const view of [...stack]) void view.close();
   };
@@ -401,6 +402,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     if (!event.isTrusted) return;
     leaving = true;
     restoring++;
+    restored.clear(); // a page back from the cache restores them all again
     closeAll();
   });
   ctx.addEventListener(window, 'pageshow', () => { leaving = false; });
@@ -475,7 +477,10 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       }
     },
 
-    /** The tab's saved tiles, back to front. Only into an empty page. */
+    /**
+     * The tab's saved tiles, back to front. Tiles the user floated meanwhile
+     * stay: only as many come back as there is room for, and behind them.
+     */
     async restore(tiles: SavedTile[]) {
       // A sheet the user opened before the page was ready: the tiles come
       // back once it closes or floats.
@@ -483,13 +488,17 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
         pendingRestore = tiles;
         return;
       }
-      if (stack.length > 0) return;
+      const own = stack.filter((view) => !sheets.has(view));
+      const missing = tiles.filter((tile) => !restored.has(tile.peekId));
+      const room = Math.max(0, MAX_TILES - own.length);
       const run = ++restoring;
       // One after another, so they enter the top layer in their saved order.
-      for (const tile of tiles) {
-        if (run !== restoring || leaving) return;
+      for (const tile of missing.slice(Math.max(0, missing.length - room))) {
+        if (run !== restoring || leaving || sheets.size > 0) return;
+        restored.add(tile.peekId);
         await stackApi.open(tile.url, null, { instant: true, restore: tile });
       }
+      for (const view of own) view.bringToFront();
     },
 
     /**

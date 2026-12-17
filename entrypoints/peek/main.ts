@@ -56,6 +56,15 @@ function showSite(url: string) {
   frame.addEventListener('load', () => {
     if (document.hasFocus() && document.activeElement === document.body) frame.focus();
   }, { once: true });
+  // Focus that reaches this page (a tile brought to the front focuses its
+  // frame) goes on to the site: keys belong there. This page may still list
+  // the frame as its active element from before, and then frame.focus() does
+  // nothing; the frame's window takes it either way.
+  window.addEventListener('focus', () => setTimeout(() => {
+    if (!frame.isConnected || !document.hasFocus()) return;
+    if (document.activeElement === frame) frame.blur();
+    frame.focus();
+  }));
 }
 
 // Focus is here before the previewed page loads, or if it has no content script.

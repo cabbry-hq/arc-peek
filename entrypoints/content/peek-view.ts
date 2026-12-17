@@ -328,13 +328,30 @@ export class PeekView {
       .catch(() => this.history.cancel());
   }
 
-  /** Whether the peek shows `url` now (it may have navigated), whatever the #fragment. */
+  /**
+   * Whether the peek shows `url` now, whatever the #fragment. A page on the
+   * host's own origin is read live: its scripts run before the background
+   * reports the commit.
+   */
   shows(url: string) {
-    const page = (address: string) => (URL.canParse(address) ? new URL(address) : null);
-    const [a, b] = [page(this.currentUrl), page(url)];
-    if (!a || !b) return false;
-    a.hash = b.hash = '';
-    return a.href === b.href;
+    const page = (address: string | undefined) => (address && URL.canParse(address) ? new URL(address) : null);
+    const target = page(url);
+    if (!target) return false;
+    target.hash = '';
+    const outer = this.frame?.contentWindow;
+    const live = [outer, outer?.frames[0]].map((win) => {
+      try {
+        return win?.location.href; // throws across origins
+      } catch {
+        return undefined;
+      }
+    });
+    return [this.currentUrl, ...live].some((address) => {
+      const shown = page(address);
+      if (!shown) return false;
+      shown.hash = '';
+      return shown.href === target.href;
+    });
   }
 
   hostEntryChanged() {

@@ -20,11 +20,15 @@ execFileSync('openssl', [
   '-keyout', join(certDir, 'key.pem'), '-out', join(certDir, 'cert.pem'),
 ], { stdio: 'ignore' });
 // https://localhost/refuses refuses every framing; https://127.0.0.1/nest is a
-// second site that frames it.
+// second site that frames it; /plain is a page that minds being framed by no one.
 const server = createServer({
   key: readFileSync(join(certDir, 'key.pem')),
   cert: readFileSync(join(certDir, 'cert.pem')),
 }, (req, res) => {
+  if (req.url.startsWith('/plain')) {
+    res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Plain</title><h1 id="plain">Plain</h1>');
+    return;
+  }
   if (req.url.startsWith('/nest')) {
     res.writeHead(200, { 'content-type': 'text/html' })
       .end(`<iframe src="https://localhost:${server.address().port}/refuses"></iframe>`);
@@ -124,7 +128,18 @@ try {
   assert(!(await shown(4)), 'nor through a direct copy');
   assert(await shown(0, 0), 'and the peek still shows it');
 
-  console.log('PASS host navigation with tiles open: buster blocked, button and redirect go through; the header rule covers the peek only');
+  // 4. In the peek, on to a page of another host, then Back (the page's own
+  // history.back()): the refusing site shows again, still in the peek.
+  const site = async () => (await ff.tree(context))[0]?.children?.[0]?.children?.[0]?.context;
+  await ff.evaluate(await site(), (url) => { location.href = url; }, `https://127.0.0.1:${PORT}/plain`);
+  await sleep(1500);
+  assert(await ff.evaluate(await site(), () => !!document.getElementById('plain')), 'the peek went on to the other host');
+  await ff.evaluate(await site(), () => history.back());
+  await sleep(1500);
+  assert.equal(await peekCount(), 1, 'Back keeps the peek open');
+  assert(await shown(0, 0), 'and shows the refusing site again');
+
+  console.log('PASS host navigation with tiles open: buster blocked, button and redirect go through; the header rule covers the peek only, Back to it included');
 } finally {
   await ff.close();
   server.close();
