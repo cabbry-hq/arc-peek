@@ -4,6 +4,7 @@ import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
 import { PeekHistory } from './peek-history';
 import { FloatingTile } from './floating-tile';
+import { MENU_ICONS, PeekMenu } from './peek-menu';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
@@ -91,6 +92,7 @@ export class PeekView {
   private ui?: Awaited<ReturnType<typeof createShadowRootUi<void>>>;
   private dialog!: HTMLDialogElement;
   private tile!: FloatingTile;
+  private menu!: PeekMenu;
   private stage!: HTMLElement;
   private frame!: HTMLIFrameElement;
   private address!: HTMLInputElement;
@@ -157,17 +159,23 @@ export class PeekView {
                 ${control('back', 'Back')}
                 ${control('forward', 'Forward')}
                 <div class="address">
-                  <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
                   <button type="button" class="icon reload" data-action="reload" title="Reload" aria-label="Reload">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <g class="to-reload"><path transform="translate(0 24) scale(0.025)" d="${ICONS.reload}"/></g>
                       <g class="to-stop"><path d="${ICONS.stop}"/></g>
                     </svg>
                   </button>
+                  <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
+                  <button type="button" class="icon more" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${MENU_ICONS.more}"/></svg>
+                  </button>
                 </div>
                 ${control('minimize', MODE_ACTIONS.minimize.sheet.label, MODE_ACTIONS.minimize.sheet.icon)}
                 ${control('maximize', MODE_ACTIONS.maximize.sheet.label, MODE_ACTIONS.maximize.sheet.icon)}
                 ${control('close', 'Close peek (Esc)')}
+                <button type="button" class="dots" title="Menu, or drag to move" aria-label="Peek menu" aria-haspopup="menu" aria-expanded="false">
+                  <svg viewBox="0 8 24 8" aria-hidden="true"><path d="${MENU_ICONS.dots}"/></svg>
+                </button>
               </div>
             </div>
           </dialog>`;
@@ -190,16 +198,30 @@ export class PeekView {
     });
     this.address.addEventListener('click', () => this.address.select());
     this.address.addEventListener('blur', () => this.showHost());
+    this.menu = new PeekMenu({
+      dialog: this.dialog,
+      stage: this.stage,
+      icons: ICONS,
+      isSheet: () => !this.tile || this.tile.modal,
+      drag: (event) => this.tile?.drag(event, 'move'),
+      url: () => this.currentUrl,
+      onBar: (height, strip) => this.tile?.setBar(height, strip),
+    });
     this.applySettings(this.settings);
     this.tile = new FloatingTile(this.dialog, this.stage, (modal) => {
       this.options.onModal(modal);
+      this.menu.dismiss();
       for (const action of ['minimize', 'maximize'] as const) {
         const { icon, label } = MODE_ACTIONS[action][modal ? 'sheet' : 'tile'];
         const button = this.button(action);
         button.title = button.ariaLabel = label;
         button.querySelector('path')!.setAttribute('d', ICONS[icon]);
       }
-    }, () => this.save());
+    }, () => {
+      if (this.dialog.dataset.tile === 'mini') this.menu.dismiss();
+      this.save();
+    });
+    this.tile.setBar(this.menu.barHeight, this.menu.strip);
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
     // Sampled before showModal(): a modal dialog makes the page inert, and
@@ -253,6 +275,12 @@ export class PeekView {
     this.dialog.dataset.backdrop = settings.backdrop;
     this.dialog.style.setProperty('--peek-w', String(settings.width));
     this.dialog.style.setProperty('--peek-h', String(settings.height));
+    this.menu.setCompact(settings.compactBar);
+  }
+
+  /** Escape in the peek: closes its menu if one is open, otherwise the peek. */
+  escape(): Promise<void> {
+    return this.menu?.escape() ? Promise.resolve() : this.close();
   }
 
   /** Leave Escape to the host page while the user is working there. */
@@ -345,6 +373,7 @@ export class PeekView {
 
   private async runClose() {
     this.resizing?.abort();
+    this.menu?.destroy();
     this.tile?.destroy();
     if (this.ui && this.dialog.open) this.dialog.close();
     this.ui?.remove();
@@ -452,7 +481,7 @@ export class PeekView {
         width = toPercent(Math.max(px, MIN_PX.width), vw);
       }
       if (edge === 'bottom' || edge === 'corner') {
-        const px = start.rect.height + 41 + dy * 2; // include the bar and bottom rim
+        const px = start.rect.height + this.menu.barHeight + 5 + dy * 2; // include the bar and bottom rim
         height = toPercent(Math.max(px, MIN_PX.height), vh);
       }
       this.dialog.style.setProperty('--peek-w', String(width));

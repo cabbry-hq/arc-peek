@@ -387,6 +387,10 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
       if (!fromTop || !isWebUrl(message.url)) return false;
       await openFallback(message.url, sender.tab);
       return true;
+    case 'peek:options':
+      if (!fromTop) return false;
+      await browser.runtime.openOptionsPage();
+      return true;
     case 'peek:surface':
       // The origin comes from Chrome, not the message: a page can only speak for itself.
       // Nothing is kept from private windows.

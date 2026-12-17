@@ -30,6 +30,10 @@ export class FloatingTile {
   private draggedThumb = false;
   private readonly grip: HTMLButtonElement;
   private readonly thumb: HTMLButtonElement;
+  /** The title bar's height: BAR, or less while the bar is compact. */
+  private bar = BAR;
+  /** The compact bar's strip, which stands in for the hidden grip. */
+  private strip: HTMLElement | null = null;
 
   constructor(
     private readonly dialog: HTMLDialogElement,
@@ -50,6 +54,10 @@ export class FloatingTile {
     window.addEventListener('pointermove', checkExit, { capture: true, signal });
     this.grip.addEventListener('pointerdown', (e) => this.drag(e, 'move'));
     this.grip.addEventListener('keydown', (e) => this.onKey(e));
+    // The compact strip moves the tile with the arrows too (Enter opens its menu).
+    dialog.querySelector('.dots')?.addEventListener('keydown', (e) => {
+      if (!this.modal) this.onKey(e as KeyboardEvent);
+    });
     this.thumb.addEventListener('keydown', (e) => this.onKey(e));
     this.grip.addEventListener('click', (e) => {
       if (e.isTrusted && e.detail === 0) this.minimize(); // Enter or Space
@@ -113,6 +121,20 @@ export class FloatingTile {
 
   get modal() {
     return this.mode === 'sheet';
+  }
+
+  /** The bar's height changed (compact title bar); `strip` takes the grip's place when set. */
+  setBar(height: number, strip: HTMLElement | null) {
+    this.bar = height;
+    this.strip = strip;
+    if (this.modal || !this.box) return;
+    this.box = this.fit(this.box);
+    this.render();
+  }
+
+  /** Where focus goes in the bar: the grip, or the strip that replaces it. */
+  private get handle() {
+    return this.strip ?? this.grip;
   }
 
   snapshot(): TileState | null {
@@ -200,7 +222,7 @@ export class FloatingTile {
       dialog.showPopover();
       this.box = this.fit(this.box ?? {
         x: dialog.clientWidth,
-        y: GAP + BAR,
+        y: GAP + this.bar,
         width: Math.round(Math.min(760, dialog.clientWidth * 0.55)),
         height: Math.round(Math.min(720, dialog.clientHeight * 0.68)),
       });
@@ -217,9 +239,9 @@ export class FloatingTile {
     if (shrinking) this.blockHover(pointer);
     if (mode === 'sheet') {
       dialog.showModal();
-      dialog.querySelector<HTMLButtonElement>('[data-action="minimize"]')!.focus();
+      (this.strip ?? dialog.querySelector<HTMLButtonElement>('[data-action="minimize"]')!).focus();
     } else if (mode === 'floating') {
-      this.grip.focus({ preventScroll: true });
+      this.handle.focus({ preventScroll: true });
     } else if (mode === 'mini' && focused) {
       this.thumb.focus({ preventScroll: true });
     }
@@ -230,8 +252,8 @@ export class FloatingTile {
     const w = this.dialog.clientWidth - GAP;
     const h = this.dialog.clientHeight - GAP;
     const width = Math.max(1, Math.min(Math.max(MIN_WIDTH, box.width), w - GAP));
-    const height = Math.max(1, Math.min(Math.max(MIN_HEIGHT, box.height), h - GAP - BAR));
-    return { x: clamp(box.x, GAP, w - width), y: clamp(box.y, GAP + BAR, h - height), width, height };
+    const height = Math.max(1, Math.min(Math.max(MIN_HEIGHT, box.height), h - GAP - this.bar));
+    return { x: clamp(box.x, GAP, w - width), y: clamp(box.y, GAP + this.bar, h - height), width, height };
   }
 
   private nearestCorner(box: Box) {
@@ -248,7 +270,7 @@ export class FloatingTile {
     return this.fit({
       ...box,
       x: this.corner.right ? w - GAP - box.width : GAP,
-      y: this.corner.bottom ? h - GAP - box.height : GAP + BAR,
+      y: this.corner.bottom ? h - GAP - box.height : GAP + this.bar,
     });
   }
 
@@ -351,7 +373,7 @@ export class FloatingTile {
     this.dialog.classList.add('resizing');
     if (edge !== 'thumbnail' && edge !== 'move') {
       event.preventDefault();
-      this.grip.focus({ preventScroll: true });
+      this.handle.focus({ preventScroll: true });
     }
     this.gesture = new AbortController();
     const { signal } = this.gesture;
@@ -377,7 +399,7 @@ export class FloatingTile {
         this.box = {
           ...start,
           x: clamp(start.x + dx, GAP, w - start.width),
-          y: clamp(start.y + dy, GAP + BAR, h - start.height),
+          y: clamp(start.y + dy, GAP + this.bar, h - start.height),
         };
         this.place(this.box);
       } else {
