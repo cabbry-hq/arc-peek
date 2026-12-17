@@ -36,9 +36,6 @@ if (url && /^https?:\/\//i.test(url) && !direct) {
     // to fall back if nothing has shown by then.
     setTimeout(() => void sendToBackground({ type: 'peek:upgrade-timeout' }), HTTP_UPGRADE_TIMEOUT_MS);
   }
-  frame.addEventListener('load', () => document.querySelector('.progress')?.classList.add('done'), {
-    once: true,
-  });
   document.body.append(frame);
   // Hand keyboard focus to the previewed page once it exists, unless the user
   // has moved it. Until then focus stays here, where the Escape handler below

@@ -162,6 +162,7 @@ export default defineBackground(() => {
     const { tabId, parentFrameId, timeStamp } = details;
     void inTab(tabId, async () => {
       if (await recordPeekPage(tabId, details.frameId, details.url)) return;
+      await reportLoading(tabId, details.frameId, true);
       // A navigation starting in a peek: a pending dismiss for an earlier abort
       // is stale (Firefox aborts each cross-origin frame once, then loads it again).
       const owner = await peekOfNavigation(tabId, details.frameId, parentFrameId);
@@ -191,11 +192,17 @@ export default defineBackground(() => {
     });
   });
 
+  browser.webNavigation.onCompleted.addListener((details) => {
+    if (details.frameId === 0 || prerendering(details)) return;
+    void inTab(details.tabId, () => reportLoading(details.tabId, details.frameId, false));
+  });
+
   browser.webNavigation.onErrorOccurred.addListener((details) => {
     if (details.frameId === 0 || prerendering(details)) return;
     const { tabId } = details;
     const error = netError(details.error);
     void inTab(tabId, async () => {
+      await reportLoading(tabId, details.frameId, false);
       const active = await activePeekId(tabId);
       if (!active) return;
 
@@ -537,6 +544,13 @@ async function releaseTab(tabId: number) {
 }
 
 /** The peek open in this tab, or null. */
+/** Drives the peek's loading bar, for the page it shows (not frames inside it). */
+async function reportLoading(tabId: number, frameId: number, loading: boolean) {
+  if (frameId !== await storage.getItem<number>(pageKey(tabId))) return;
+  const peekId = await activePeekId(tabId);
+  if (peekId) await sendToTab(tabId, { type: 'peek:loading', peekId, loading });
+}
+
 async function activePeekId(tabId: number) {
   if (tabId < 0) return null;
   const id = await storage.getItem(activeTabKey(tabId));

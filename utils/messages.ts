@@ -47,6 +47,8 @@ export type ToBackground =
 /** Messages the background sends to a tab's content scripts. */
 export type ToContent =
   | { type: 'peek:page'; peekId: string; state: PageState }
+  /** The page the peek shows started or finished loading a document. */
+  | { type: 'peek:loading'; peekId: string; loading: boolean }
   | { type: 'peek:control'; action: PageAction }
   | { type: 'peek:open'; url: string; instant?: boolean }
   | { type: 'peek:close-top' }

@@ -15,8 +15,8 @@ const ICONS = {
   tab: 'M10 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-3M14 4h6v6M20 4l-9 9',
   /** Tile: arrows pointing in. */
   shrink: 'M4 4l6 6M10 5v5H5M20 20l-6-6M14 19v-5h5',
-  /** Tile: arrows pointing out. */
-  expand: 'M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6',
+  /** Tile: a scan frame, corners only, open in the middle of each side. */
+  expand: 'M9 4H6a2 2 0 0 0-2 2v3M20 9V6a2 2 0 0 0-2-2h-3M4 15v3a2 2 0 0 0 2 2h3M15 20h3a2 2 0 0 0 2-2v-3',
   close: 'M7 7l10 10M17 7 7 17',
 };
 type Icon = keyof typeof ICONS;
@@ -44,6 +44,8 @@ const EASE_DRAWER = 'cubic-bezier(0.32, 0.72, 0, 1)';
 /** Strong ease-out, for fades and for leaving: responsive from the first frame. */
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const OPEN_MS = 460;
+/** Longest the loading bar runs without word that the page finished. */
+const LOADING_CAP_MS = 20_000;
 /** Fraction of the open after which the backdrop starts to blur. */
 const BLUR_AT = 0.55;
 /** "Grow" starts about as wide as the link, within these bounds of the sheet's size. */
@@ -97,6 +99,7 @@ export class PeekView {
   private blockedUrl: string | null = null;
   /** Ends the resize in progress, if any. */
   private resizing: AbortController | null = null;
+  private loadingCap?: ReturnType<typeof setTimeout>;
   /** What this site painted last time, read while the shadow root is built. */
   private readonly surface: Promise<string | null>;
 
@@ -126,6 +129,7 @@ export class PeekView {
             <button type="button" class="thumbnail" aria-label="Restore floating peek" title="Restore peek or drag to another corner"></button>
             <div class="stage">
               <div class="panel">
+                <div class="loading" aria-hidden="true"></div>
                 <iframe class="frame" ${this.direct ? DIRECT_PEEK_ATTR : ''}
                   allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
                 <div class="blocked" role="alert" hidden>
@@ -224,6 +228,7 @@ export class PeekView {
         if (!this.closing) this.frame.src = this.url;
       }, { once: true });
     }
+    this.setLoading(true);
     this.frame.src = peekPageUrl(this.url, this.id, surface, this.direct);
     // Hand focus to the page unless the user has already moved it (Tab).
     const focused = ui.shadow.activeElement;
@@ -265,9 +270,6 @@ export class PeekView {
     this.button('back').disabled = !back || !this.entries.has(back);
     this.button('forward').disabled = !forward || !this.entries.has(forward);
     this.button('reload').disabled = !this.history;
-    // A fresh peek has no history: hide the dead pair (keeping its space).
-    this.dialog.toggleAttribute('data-no-history',
-      this.button('back').disabled && this.button('forward').disabled);
   }
 
   updatePage(state: PageState) {
@@ -280,6 +282,17 @@ export class PeekView {
     this.history = this.blockedUrl ? undefined : state.history;
     if (this.history?.key) this.entries.add(this.history.key);
     this.updateHistoryButtons();
+  }
+
+  /**
+   * The bar along the top of the page. The background reports each document
+   * the page starts and finishes; a lost "finished" can't leave it running.
+   */
+  setLoading(loading: boolean) {
+    clearTimeout(this.loadingCap);
+    if (!this.dialog) return;
+    this.dialog.toggleAttribute('data-loading', loading && !this.blockedUrl);
+    if (loading) this.loadingCap = setTimeout(() => this.setLoading(false), LOADING_CAP_MS);
   }
 
   /** Loads the peek again from the start (see the background's retry). */
@@ -295,6 +308,7 @@ export class PeekView {
   /** The site refused to be embedded and the user prefers a message over a window. */
   showBlocked(url: string) {
     this.blockedUrl = url;
+    this.setLoading(false);
     this.updatePage({ url });
     const blocked = this.dialog.querySelector<HTMLElement>('.blocked')!;
     blocked.querySelector('.blocked-host')!.textContent = hostOf(url);

@@ -149,6 +149,9 @@ export default defineContentScript({
         case 'peek:page':
           peeks?.find(message.peekId)?.updatePage(message.state);
           break;
+        case 'peek:loading':
+          peeks?.find(message.peekId)?.setLoading(message.loading);
+          break;
         case 'peek:hovered':
           if (hovered?.el.isConnected) peek(hovered.url, hovered.el, { instant: true });
           break;
