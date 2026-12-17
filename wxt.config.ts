@@ -21,14 +21,16 @@ export default defineConfig({
     // art and the dev pages and tests aren't part of the add-on.
     excludeSources: ['store/**', 'dev/**', 'dist/**'],
   },
-  manifest: ({ browser }) => ({
-    name: 'Arc Peek: Link preview',
+  manifest: ({ browser, command }) => ({
+    // `pnpm dev` (serve) gets its own name, so the dev copy is easy to tell
+    // apart in the toolbar and on chrome://extensions. Builds and zips keep the store name.
+    name: command === 'serve' ? 'Arc Peek (dev)' : 'Arc Peek: Link preview',
     description:
       'Preview links without leaving the page, like Peek in the Arc browser.',
     permissions: ['storage', 'declarativeNetRequest', 'webNavigation', 'contextMenus'],
     host_permissions: ['<all_urls>'],
     homepage_url: 'https://cabbry.com/arc-peek/',
-    action: { default_title: 'Arc Peek settings' },
+    action: { default_title: command === 'serve' ? 'Arc Peek (dev) settings' : 'Arc Peek settings' },
     commands: {
       'peek-hovered-link': {
         suggested_key: { default: 'Alt+Shift+P' },

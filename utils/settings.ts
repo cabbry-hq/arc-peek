@@ -4,8 +4,12 @@ import type { ToBackground } from './messages';
 export type OpenAnimation = 'slideIn' | 'growIn';
 export type ClickModifier = 'shift' | 'alt';
 export type Backdrop = 'blur' | 'dim' | 'none';
-/** What happens when a site still refuses to load inside the peek. */
-export type BlockedFallback = 'window' | 'message';
+/**
+ * What happens when a site still refuses to load inside the peek. 'split'
+ * opens it in a tab beside this one (Chrome's split view, 155+); where that
+ * isn't available, it opens a window.
+ */
+export type BlockedFallback = 'window' | 'split' | 'message';
 /**
  * What shows while a link is held: a ring at the pointer, the link itself
  * filling, or the page dimming around the link.
@@ -32,7 +36,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   holdToPeek: true,
   holdDuration: 500,
-  holdStyle: 'fill',
+  holdStyle: 'ring',
   modifierClick: true,
   clickModifier: 'shift',
   animation: 'slideIn',
@@ -59,7 +63,7 @@ const CHOICES: { [K in keyof Settings]?: readonly Settings[K][] } = {
   clickModifier: ['shift', 'alt'],
   animation: ['slideIn', 'growIn'],
   backdrop: ['blur', 'dim', 'none'],
-  blockedFallback: ['window', 'message'],
+  blockedFallback: ['window', 'split', 'message'],
 };
 
 /**
