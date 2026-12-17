@@ -1,4 +1,4 @@
-import type { PageAction, PageState } from '@/utils/messages';
+import type { FloatingPeek, PageAction, PageState } from '@/utils/messages';
 
 type Entry = { url: string; key?: string };
 type Direction = 'back' | 'forward';
@@ -10,6 +10,17 @@ export class PeekHistory {
   private index = -1;
   private replacing?: number;
   private page?: PageState['history'];
+
+  constructor(saved?: FloatingPeek['history']) {
+    if (!saved || saved.index < 0) return;
+    // Keys from the previous iframe are meaningless in the new document.
+    this.entries = saved.urls.map((url) => ({ url }));
+    this.index = this.replacing = saved.index;
+  }
+
+  snapshot() {
+    return { urls: this.entries.map(({ url }) => url), index: this.index };
+  }
 
   // A native traversal across a host pushState can rewind both documents.
   // Keep the URLs, but never traverse to a key from before that boundary.

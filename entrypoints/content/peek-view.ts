@@ -1,5 +1,5 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
-import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageState } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type FloatingPeek, type PageState } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
 import { PeekHistory } from './peek-history';
@@ -67,6 +67,7 @@ interface PeekViewOptions {
   originRect: DOMRect | null;
   /** Opened from the keyboard: appear at once, no animation. */
   instant?: boolean;
+  restore?: FloatingPeek;
   settings: Settings;
   onModal: (modal: boolean) => void;
   onClosed: (view: PeekView) => void;
@@ -94,7 +95,8 @@ export class PeekView {
   private frame!: HTMLIFrameElement;
   private address!: HTMLInputElement;
   private currentUrl: string;
-  private readonly history = new PeekHistory();
+  private readonly history: PeekHistory;
+  private saved = false;
   private closing: Promise<void> | null = null;
   private settings: Settings;
   /** Set when the site refused; the buttons then open that page, not the original link. */
@@ -107,6 +109,8 @@ export class PeekView {
 
   constructor(private readonly options: PeekViewOptions) {
     this.currentUrl = this.url = options.url;
+    this.history = new PeekHistory(options.restore?.history);
+    this.saved = !!options.restore;
     this.direct = URL.canParse(options.url) && new URL(options.url).origin === location.origin;
     this.settings = options.settings;
     this.surface = surfaceFor(options.url).catch(() => null);
@@ -192,7 +196,7 @@ export class PeekView {
         button.title = button.ariaLabel = label;
         button.querySelector('path')!.setAttribute('d', ICONS[icon]);
       }
-    });
+    }, () => this.save());
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
     // Sampled before showModal(): a modal dialog makes the page inert, and
@@ -200,7 +204,8 @@ export class PeekView {
     this.dialog.dataset.scheme = schemeBehindSheet(this.settings);
     if (surface) this.frame.parentElement!.style.setProperty('--page-surface', surface);
 
-    this.dialog.showModal();
+    if (this.options.restore) this.tile.restore(this.options.restore);
+    else this.dialog.showModal();
     const firstFocus = ui.shadow.activeElement;
     // The page starts loading once the sheet has landed, not during the
     // slide: a same-site page loads in this tab's own renderer, and its
@@ -260,6 +265,15 @@ export class PeekView {
     this.address.value = hostOf(this.currentUrl).replace(/^www\./i, '');
   }
 
+  private save() {
+    if (this.closing || !this.tile) return;
+    const tile = this.tile.snapshot();
+    if (!tile && !this.saved) return;
+    this.saved = !!tile;
+    const state = tile && { ...tile, url: this.currentUrl, history: this.history.snapshot() };
+    void sendToBackground({ type: 'peek:save', peekId: this.id, state }).catch(() => {});
+  }
+
   hostEntryChanged() {
     this.history.hostEntryChanged();
   }
@@ -275,6 +289,7 @@ export class PeekView {
     this.button('back').disabled = !this.history.canGo('back');
     this.button('forward').disabled = !this.history.canGo('forward');
     this.button('reload').disabled = !!this.blockedUrl || !state.history;
+    if (state.history || this.blockedUrl) this.save();
   }
 
   /**

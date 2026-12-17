@@ -1,6 +1,6 @@
 import type { Browser } from 'wxt/browser';
 import { storage } from '#imports';
-import type { ToBackground, ToContent } from '@/utils/messages';
+import type { FloatingPeek, ToBackground, ToContent } from '@/utils/messages';
 import { PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 import { rememberSurface } from '@/utils/surfaces';
@@ -86,6 +86,8 @@ function netError(error: string) {
 // can't overwrite each other's writes.
 /** The id of the peek open in this tab, while its header rule is installed. */
 const activeTabKey = (tabId: number) => `session:peek-tab:${tabId}` as const;
+// Separate from the document's frame/rule keys: a top-frame commit keeps it.
+const floatingKey = (tabId: number) => `session:peek-floating:${tabId}` as const;
 /** The actual page, not the extension wrapper. Survives worker suspension. */
 const pageKey = (tabId: number) => `session:peek-page:${tabId}` as const;
 /** Set once anything has committed inside the peek page in frame `peekFrameId`. */
@@ -247,7 +249,10 @@ export default defineBackground(() => {
   });
 
   browser.tabs.onRemoved.addListener((tabId) => {
-    void inTab(tabId, () => releaseIfActive(tabId));
+    void inTab(tabId, async () => {
+      await storage.removeItem(floatingKey(tabId));
+      await releaseIfActive(tabId);
+    });
     void storage.removeItem(splitTabKey(tabId));
   });
   browser.windows.onRemoved.addListener((windowId) => void storage.removeItem(peekWindowKey(windowId)));
@@ -278,14 +283,33 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     case 'settings:update':
       // The worker is the one writer, so two settings pages can't lose edits.
       return writeSettings(message.patch);
+    case 'peek:restore':
+      if (!fromTop || !sender.url || !isWebUrl(sender.url)) return null;
+      return inTab(tabId, () => storage.getItem<FloatingPeek>(floatingKey(tabId)));
+    case 'peek:save':
+      if (!fromTop) return false;
+      return inTab(tabId, async () => {
+        if (await activePeekId(tabId) !== message.peekId) return false;
+        if (!message.state) await storage.removeItem(floatingKey(tabId));
+        else if (isWebUrl(message.state.url)) await storage.setItem(floatingKey(tabId), message.state);
+        return true;
+      });
     case 'peek:prepare':
       if (!fromTop || !isWebUrl(message.url)) return false;
-      return inTab(tabId, () => allowFramingInTab(tabId, message.peekId, message.url));
+      return inTab(tabId, async () => {
+        const ready = await allowFramingInTab(tabId, message.peekId, message.url);
+        // A failed restore has no active owner to clear its snapshot on close.
+        if (!ready) await storage.removeItem(floatingKey(tabId));
+        return ready;
+      });
     case 'peek:release':
       if (!fromTop) return false;
       return inTab(tabId, async () => {
         // Only the peek that installed the rule may remove it.
-        if ((await activePeekId(tabId)) === message.peekId) await releaseTab(tabId);
+        if ((await activePeekId(tabId)) === message.peekId) {
+          await storage.removeItem(floatingKey(tabId));
+          await releaseTab(tabId);
+        }
         return true;
       });
     case 'peek:relay-open':

@@ -1,7 +1,7 @@
 import './style.css';
 import type { ContentScriptContext } from '#imports';
 import { imageFromEvent, linkFromEvent, toPeekableUrl } from '@/utils/links';
-import { DIRECT_PEEK_ATTR, sendToBackground, type ToContent } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, sendToBackground, type FloatingPeek, type ToContent } from '@/utils/messages';
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { controlPage, watchPageHistory } from './page-history';
@@ -33,9 +33,22 @@ export default defineContentScript({
       }
     });
     let settings: Settings | null = null;
-    void getSettings().then((value) => (settings = value));
+    const ready = getSettings().then((value) => (settings = value));
 
     const peeks = isTop ? createPeekStack(ctx, () => settings) : null;
+    if (peeks && /^https?:$/.test(location.protocol)) {
+      const restore = async () => {
+        const [state] = await Promise.all([
+          sendToBackground<FloatingPeek | null>({ type: 'peek:restore' }).catch(() => null), ready,
+        ]);
+        if (state && ctx.isValid) await peeks.open(state.url, null, { instant: true, restore: state });
+      };
+      if (document.documentElement) void restore();
+      else ctx.addEventListener(document, 'DOMContentLoaded', restore, { once: true });
+      ctx.addEventListener(window, 'pageshow', (e) => {
+        if (e.isTrusted && e.persisted) void restore();
+      });
+    }
     ctx.onInvalidated(
       watchSettings((value) => {
         settings = value;
@@ -262,6 +275,7 @@ function originElement(event: Event): Element | null {
 /** Peeks live in the top frame, one at a time (the list may also hold one still closing). */
 function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings | null) {
   const stack: PeekView[] = [];
+  let leaving = false;
   let scrollLock: (() => void) | null = null;
 
   const onModal = (modal: boolean) => {
@@ -276,7 +290,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     const index = stack.indexOf(view);
     if (index !== -1) stack.splice(index, 1);
     // The background drops the header rule only if this peek installed it.
-    void sendToBackground({ type: 'peek:release', peekId: view.id }).catch(() => {});
+    if (!leaving) void sendToBackground({ type: 'peek:release', peekId: view.id }).catch(() => {});
     if (stack.length === 0) {
       observer.disconnect();
       onModal(false);
@@ -287,9 +301,14 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     for (const view of [...stack]) void view.close();
   };
   ctx.onInvalidated(closeAll);
-  // Leaving the page (or entering the back/forward cache): the background
-  // drops the tab's header rule on navigation, so don't come back to a peek.
-  ctx.addEventListener(window, 'pagehide', closeAll);
+  // The top-frame commit releases this document's rule. Detach the UI even
+  // for bfcache so pageshow can pick up the tab's latest tile, or its closure.
+  ctx.addEventListener(window, 'pagehide', (event) => {
+    if (!event.isTrusted) return;
+    leaving = true;
+    closeAll();
+  });
+  ctx.addEventListener(window, 'pageshow', () => { leaving = false; });
   // Some apps wipe foreign elements from <html>. A peek removed that way must
   // still be closed, or the scroll lock and header rule would stay behind.
   const observer = new MutationObserver(() => {
@@ -326,15 +345,16 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     find: (id: string) => stack.find((view) => view.id === id),
     handlesEscape: () => stack.at(-1)?.handlesEscape,
 
-    async open(url: string, originRect: DOMRect | null, { instant = false } = {}) {
+    async open(url: string, originRect: DOMRect | null, options: { instant?: boolean; restore?: FloatingPeek } = {}) {
+      const { instant, restore } = options;
       const settings = getSettings();
       // One peek at a time. This also covers the context menu and the shortcut
       // used inside a peek, which reach the top frame through the background.
-      if (!settings || stack.length > 0) return;
+      if (leaving || !settings || stack.length > 0) return;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
-      onModal(true);
+      onModal(!restore);
       const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
-      const view = new PeekView({ ctx, url, originRect, instant, settings, onModal, onClosed, onRefused });
+      const view = new PeekView({ ctx, url, originRect, instant, restore, settings, onModal, onClosed, onRefused });
       stack.push(view); // before mounting, so a quick second trigger is ignored
       try {
         await view.mount();

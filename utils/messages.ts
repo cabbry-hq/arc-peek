@@ -8,8 +8,21 @@ export interface PageState {
   history?: { key?: string; back?: string; forward?: string; replace?: boolean };
 }
 
+export interface TileState {
+  mode: 'floating' | 'mini';
+  box: Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>;
+  corner: { right: boolean; bottom: boolean };
+}
+
+export interface FloatingPeek extends TileState {
+  url: string;
+  history: { urls: string[]; index: number };
+}
+
 /** Messages sent from content scripts and extension pages to the background. */
 export type ToBackground =
+  | { type: 'peek:restore' }
+  | { type: 'peek:save'; peekId: string; state: FloatingPeek | null }
   | { type: 'peek:page'; state: PageState }
   | { type: 'peek:control'; peekId: string; action: PageAction }
   /**

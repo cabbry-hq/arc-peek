@@ -1,4 +1,6 @@
-type Box = Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>;
+import type { TileState } from '@/utils/messages';
+
+type Box = TileState['box'];
 type Mode = 'sheet' | 'floating' | 'mini' | 'hover';
 
 const GAP = 16;
@@ -40,6 +42,7 @@ export class FloatingTile {
     private readonly dialog: HTMLDialogElement,
     private readonly stage: HTMLElement,
     private readonly onModal: (modal: boolean) => void,
+    private readonly onChange: () => void,
   ) {
     this.grip = dialog.querySelector('.grip')!;
     this.thumb = dialog.querySelector('.thumbnail')!;
@@ -114,6 +117,22 @@ export class FloatingTile {
     return this.mode === 'sheet';
   }
 
+  snapshot(): TileState | null {
+    if (this.modal) return null;
+    return { mode: this.mode === 'floating' ? 'floating' : 'mini', box: this.box, corner: this.corner };
+  }
+
+  /** Open directly as a popover, without a modal frame, animation or focus grab. */
+  restore({ mode, box, corner }: TileState) {
+    this.dialog.popover = 'manual';
+    this.dialog.showPopover();
+    this.onModal(false);
+    this.mode = mode;
+    this.box = this.fit(box);
+    this.corner = corner;
+    this.render();
+  }
+
   destroy() {
     this.clearHover();
     this.endDrag();
@@ -165,6 +184,7 @@ export class FloatingTile {
     this.clearHover();
     this.mode = 'floating';
     this.dialog.dataset.tile = this.mode;
+    this.onChange();
   }
 
   private show(mode: Mode) {
@@ -249,6 +269,8 @@ export class FloatingTile {
   }
 
   private render() {
+    // Committed geometry only. Pointer moves during a drag bypass render().
+    this.onChange();
     this.motion?.cancel();
     const { stage, mode, dialog } = this;
     stage.inert = mode === 'mini';
