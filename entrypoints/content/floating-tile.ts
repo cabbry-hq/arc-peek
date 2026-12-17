@@ -152,6 +152,9 @@ export class FloatingTile {
       dialog.popover = null;
       this.onModal(true);
     }
+    // Out of min-preview, the tile grows from the corner it snapped to: only
+    // its size is remembered, not where it was before.
+    if (this.mode === 'mini' && (mode === 'hover' || mode === 'floating')) this.box = this.atCorner(this.box);
     this.mode = mode;
     this.render();
     if (mode === 'sheet') {
@@ -178,6 +181,17 @@ export class FloatingTile {
       right: box.x + box.width / 2 >= this.dialog.clientWidth / 2,
       bottom: box.y + box.height / 2 >= this.dialog.clientHeight / 2,
     };
+  }
+
+  /** The box at full size, pushed into the snapped corner. */
+  private atCorner(box: Box) {
+    const w = this.dialog.clientWidth;
+    const h = this.dialog.clientHeight;
+    return this.fit({
+      ...box,
+      x: this.corner.right ? w - GAP - box.width : GAP,
+      y: this.corner.bottom ? h - GAP - box.height : GAP + BAR,
+    });
   }
 
   private thumbnail() {

@@ -120,9 +120,7 @@ export class PeekView {
               <div class="handle handle-corner" data-edge="corner"></div>
               <div class="handle handle-bottom-left" data-edge="bottom-left"></div>
               <div class="actions">
-                <button type="button" class="grip" title="Drag or use arrows to move · Alt + arrows to resize · Enter to minimize" aria-label="Move peek with arrows, resize with Alt and arrows, minimize with Enter">
-                  <svg viewBox="0 0 24 8" aria-hidden="true"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="4" r="2"/></svg>
-                </button>
+                <button type="button" class="grip" title="Drag to move" aria-label="Move peek with arrows, resize with Alt and arrows, minimize with Enter"></button>
                 <button type="button" class="icon" data-action="sheet" title="Return to sheet" aria-label="Return to sheet">${ICONS.sheet}</button>
                 <button type="button" class="icon" data-action="minimize" title="Minimize to preview" aria-label="Minimize to preview">${ICONS.minimize}</button>
                 <button type="button" class="icon" data-action="close" title="Close peek (Esc)" aria-label="Close peek">${ICONS.close}</button>

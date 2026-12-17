@@ -335,8 +335,22 @@ button.icon[data-action='minimize'],
   align-items: center;
   gap: 2px;
   padding: 0 5px;
-  background: var(--button-bg);
-  box-shadow: 0 0 0 1px var(--frame-edge);
+}
+/* Floating: one bezel around the title bar and the page, instead of the
+   sheet's frame around the page alone. The stage's ::before is its body. */
+:is([data-tile='floating'], [data-tile='hover']) .stage::before {
+  inset: -36px calc(-1 * var(--frame)) calc(-1 * var(--frame));
+  border-radius: 14px 14px calc(var(--radius) + var(--frame)) calc(var(--radius) + var(--frame));
+  /* The sheet's see-through fill, laid on a solid base: over a live page the
+     title bar must not show the text behind it. */
+  background: linear-gradient(var(--frame-fill), var(--frame-fill)), var(--button-bg);
+  box-shadow:
+    0 0 0 1px var(--frame-edge),
+    rgb(17 17 26 / 0.08) 0 8px 24px,
+    rgb(17 17 26 / 0.12) 0 24px 64px;
+}
+:is([data-tile='floating'], [data-tile='hover']) .panel {
+  box-shadow: none;
 }
 [data-tile] .actions .grip {
   display: grid;
@@ -355,23 +369,21 @@ button.icon[data-action='minimize'],
 .grip:active {
   cursor: grabbing;
 }
-.grip svg {
-  width: 24px;
-  padding: 5px 10px;
-  border-radius: 12px;
-  fill: currentColor;
-  opacity: .7;
-}
-.grip:is(:hover, :focus-visible) svg {
-  opacity: 1;
-  background: var(--button-hover);
+/* The whole bar is the handle; it shows only as a focus ring. */
+.grip:focus-visible {
+  outline: 2px solid #3d9bff;
+  outline-offset: -2px;
 }
 [data-tile] .actions button.icon:not([data-action='float']) {
   display: grid;
   position: relative;
   width: 30px;
   height: 30px;
+  background: transparent;
   box-shadow: none;
+}
+[data-tile] .actions button.icon:is(:hover, :focus-visible) {
+  background: var(--button-hover);
 }
 [data-tile] .actions button.icon svg {
   width: 18px;
