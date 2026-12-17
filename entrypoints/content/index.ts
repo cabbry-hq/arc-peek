@@ -5,6 +5,7 @@ import { DIRECT_PEEK_ATTR, sendToBackground, type ToContent } from '@/utils/mess
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { controlPage, watchPageHistory } from './page-history';
+import { modernScrollbars } from './scrollbars';
 import { PeekView } from './peek-view';
 import { reportPageSurface } from './theme';
 
@@ -224,6 +225,7 @@ function directPeekDepth(): number | null {
 /** For the page a peek shows (not the frames inside it). */
 function watchPeekedPage(ctx: ContentScriptContext) {
   watchPageHistory(ctx);
+  modernScrollbars(ctx);
   // ---- Frame-busting pages ----------------------------------------------
   // Some sites keep <body> hidden unless they are the top window, so the
   // header rule lets them load but they show nothing. Report it so the

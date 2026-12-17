@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: custom scrollbars</title>
+    <style>
+      /* A site's own WebKit scrollbar design: a peek must leave it alone. */
+      ::-webkit-scrollbar { width: 18px; }
+      ::-webkit-scrollbar-thumb { background: #e0457b; border-radius: 9px; border: 4px solid #fde7ef; }
+      ::-webkit-scrollbar-track { background: #fde7ef; }
+      body { margin: 0; padding: 24px; font: 18px/1.6 system-ui, sans-serif; height: 3000px; }
+    </style>
+  </head>
+  <body><h1>Custom scrollbars</h1><p>The scrollbar should stay pink inside a peek.</p></body>
+</html>
