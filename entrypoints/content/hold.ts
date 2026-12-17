@@ -3,8 +3,14 @@ import type { HoldStyle } from '@/utils/settings';
 
 /** Movement (px) that turns a hold into a drag or a text selection. */
 const MOVE_TOLERANCE = 6;
-/** The indicator stays hidden this long, so ordinary clicks never flash it. */
-const SHOW_DELAY = 120;
+/**
+ * The indicator stays hidden for the first part of the hold, so clicks, slow
+ * clicks and the start of a drag never flash it. It then fills over the rest:
+ * the hold itself is no longer. A share of the hold, kept between 120ms and
+ * 300ms so a long hold still answers within a third of a second.
+ */
+const SHOW_AT = 0.4;
+const SHOW_DELAY = { min: 120, max: 300 };
 
 const RING_SIZE = 24;
 /** Width of the arc and of the faint groove under it. */
@@ -145,17 +151,18 @@ interface Indicator {
 }
 
 /**
- * Shows the hold's progress. Nothing is drawn for the first SHOW_DELAY, so an
- * ordinary click never builds or flashes anything. Then each style fills over
+ * Shows the hold's progress. Nothing is drawn until showDelay(), so an ordinary
+ * click never builds or flashes anything. Then each style fills over
  * the rest of the hold with `linear` easing (it's progress, and progress
  * shouldn't ease), and leaves with a short fade: the peek opening is the
  * confirmation.
  */
 function showIndicator(style: HoldStyle, el: Element, x: number, y: number, duration: number): Indicator {
   let host: HTMLElement | null = null;
+  const delay = showDelay(duration);
   const timer = window.setTimeout(() => {
-    host = buildIndicator(style, el, x, y, Math.max(duration - SHOW_DELAY, 1));
-  }, SHOW_DELAY);
+    host = buildIndicator(style, el, x, y, Math.max(duration - delay, 1));
+  }, delay);
 
   const leave = (ms: number) => {
     clearTimeout(timer);
@@ -174,6 +181,10 @@ function showIndicator(style: HoldStyle, el: Element, x: number, y: number, dura
     // 300ms: long enough to reach the peek's blur, which starts at ~250ms.
     complete: () => leave(style === 'spotlight' ? 300 : 120),
   };
+}
+
+function showDelay(duration: number): number {
+  return Math.min(Math.max(duration * SHOW_AT, SHOW_DELAY.min), SHOW_DELAY.max);
 }
 
 function buildIndicator(style: HoldStyle, el: Element, x: number, y: number, duration: number) {
