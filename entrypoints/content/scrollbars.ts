@@ -1,11 +1,12 @@
 import type { ContentScriptContext } from '#imports';
 
 /**
- * Scrollbars for the page a peek shows, drawn like Firefox's overlay ones
+ * Scrollbars for the page a peek shows, behaving like Firefox's overlay ones
  * (Firefox needs nothing): no arrow buttons, nothing drawn until the pointer
- * is over the scroll box, a 3px rounded thumb that grows to 6px under the
- * pointer and darkens while dragged. Sizes follow Firefox's GTK theme: a 12px
- * bar, the thumb inset by a quarter of its width.
+ * is over the scroll box, a faint track while the pointer is on the strip,
+ * a thin rounded thumb that grows under the pointer and darkens while dragged.
+ * A 12px strip like Firefox's GTK theme; a 4px thumb at rest, 8px on hover,
+ * centred with equal insets so both ends stay fully round.
  *
  * The page's own scrollbar design always wins:
  *
@@ -19,9 +20,11 @@ import type { ContentScriptContext } from '#imports';
  *   rules go.
  *
  * Unlike Firefox's, Chrome's styled scrollbars can't overlay the content or
- * fade: the 12px gutter stays (thinner than Chrome's own 15px).
+ * fade: the 12px gutter stays (thinner than Chrome's own 15px). Neutral grey
+ * with alpha reads on light and dark sites alike, whether or not they declare
+ * a color-scheme.
  */
-const THUMB = 'rgb(128 128 128 / 0.55)';
+const THUMB = 'rgb(127 127 127 / 0.6)';
 const CSS = `@property --arc-peek-hover { syntax: '*'; inherits: false; }
 @layer arc-peek-scrollbars {
   /* Chrome redraws a styled scrollbar only when its box's own style changes,
@@ -31,16 +34,22 @@ const CSS = `@property --arc-peek-hover { syntax: '*'; inherits: false; }
   ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
   ::-webkit-scrollbar-button { display: none; }
   ::-webkit-scrollbar-corner { background: transparent; }
+  /* Blink matches track:hover over the whole strip, thumb included. */
+  ::-webkit-scrollbar-track { border-radius: 999px; background: transparent; }
+  ::-webkit-scrollbar-track:hover,
+  ::-webkit-scrollbar-track:active { background: rgb(127 127 127 / 0.12); }
+  /* Equal borders: one wider than the 6px outer radius squares off the
+     thumb's inner corners. */
   ::-webkit-scrollbar-thumb {
-    border: 1.5px solid transparent;
+    border: 4px solid transparent;
     border-radius: 999px;
     background: transparent padding-box;
   }
-  ::-webkit-scrollbar-thumb:vertical { border-left-width: 7.5px; min-height: 40px; }
-  ::-webkit-scrollbar-thumb:horizontal { border-top-width: 7.5px; min-width: 40px; }
+  ::-webkit-scrollbar-thumb:vertical { min-height: 40px; }
+  ::-webkit-scrollbar-thumb:horizontal { min-width: 40px; }
   :hover::-webkit-scrollbar-thumb { background-color: ${THUMB}; }
-  ::-webkit-scrollbar-thumb:hover { border-width: 3px; background-color: rgb(128 128 128 / 0.75); }
-  ::-webkit-scrollbar-thumb:active { border-width: 3px; background-color: rgb(128 128 128 / 0.9); }
+  ::-webkit-scrollbar-thumb:hover { border-width: 2px; background-color: rgb(127 127 127 / 0.75); }
+  ::-webkit-scrollbar-thumb:active { border-width: 2px; background-color: rgb(127 127 127 / 0.95); }
   @media (hover: none) {
     ::-webkit-scrollbar-thumb { background-color: ${THUMB}; }
   }
