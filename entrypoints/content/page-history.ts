@@ -6,7 +6,7 @@ import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT } from '@/utils/tab-history';
 // this frame and origin, unlike window.history's joint session history.
 interface FrameNavigation extends EventTarget {
   currentEntry: { key: string; index: number } | null;
-  entries(): { key: string }[];
+  entries(): { key: string; url: string | null }[];
   traverseTo(key: string): { finished: Promise<unknown> };
 }
 const navigation = (window as Window & { navigation?: FrameNavigation }).navigation;
@@ -31,6 +31,7 @@ export function watchPageHistory(ctx: ContentScriptContext) {
       back: entries[current.index - 1]?.key,
       forward: entries[current.index + 1]?.key,
       ...(push !== undefined && { push }),
+      ...((event as { navigationType?: string } | undefined)?.navigationType === 'push' && { pushed: true }),
     } : {};
     void sendToBackground({
       type: 'peek:page', state: { url: location.href, history },
@@ -39,7 +40,11 @@ export function watchPageHistory(ctx: ContentScriptContext) {
   report();
   ctx.addEventListener(window, 'pageshow', (event) => report(event));
   // Also fires for pushState, replaceState, fragment changes and traversals.
-  navigation?.addEventListener('currententrychange', (event) => report(event), { signal: ctx.signal });
+  navigation?.addEventListener('currententrychange', (event) => {
+    const current = navigation.currentEntry;
+    if ((event as { navigationType?: string }).navigationType === 'push' && current) ownSteps.set(current.key, history.length);
+    report(event);
+  }, { signal: ctx.signal });
   keepOutOfTabHistory(ctx, (url) => {
     // Same address: a reload in effect, not a new step. Null: it failed.
     if (url === null) report(undefined, false);
@@ -105,6 +110,9 @@ function withholdsReferrer(source: Element | null | undefined) {
     || (source.getAttribute('referrerpolicy') ?? '') !== '';
 }
 
+/** Entries this page pushed natively, with the tab's history length right after. */
+const ownSteps = new Map<string, number>();
+
 export function controlPage(action: PageAction) {
   if (action.type === 'reload') {
     location.reload();
@@ -122,12 +130,19 @@ export function controlPage(action: PageAction) {
     if (/^https?:/i.test(action.url)) location.replace(action.url);
     return;
   }
-  // The adjacent entry, if it is still the one meant: one step through the
-  // tab's history undoes exactly this page's last step. (This world's
-  // history is the browser's own, not the one the page patched.)
+  // The adjacent entry, if it is still the one meant. A step through the
+  // tab's history moves this page only if that step is the page's own push
+  // with nothing added to the tab since (a frame of the host page can add
+  // entries we never hear of). (This world's history is the browser's own,
+  // not the one the page patched.)
   const current = navigation?.currentEntry;
-  if (current && navigation?.entries()[current.index + action.delta]?.key === action.key) {
-    history.go(action.delta);
+  const target = current && navigation?.entries()[current.index + action.delta];
+  if (current && target?.key === action.key) {
+    const own = ownSteps.get(action.delta < 0 ? current.key : target.key);
+    if (Math.abs(action.delta) === 1 && own === history.length) history.go(action.delta);
+    // Otherwise load it again: the page's own entry, so its address is no
+    // news to it.
+    else if (target.url && /^https?:/i.test(target.url)) replace(target.url);
     return;
   }
   // A stale key fails safely if the page changed while the command was in flight.

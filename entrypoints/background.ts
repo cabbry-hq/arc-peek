@@ -1,6 +1,6 @@
 import type { Browser } from 'wxt/browser';
 import { storage } from '#imports';
-import type { SavedTile, ToBackground, ToContent } from '@/utils/messages';
+import type { SavedTile, ToBackground, ToContent, ToPeekPage } from '@/utils/messages';
 import { MAX_TILES, PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 import { rememberSurface } from '@/utils/surfaces';
@@ -414,12 +414,20 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         if (!frameId || frameId < 0) return false;
         // Both directions must agree: the frame still shows this peek's page.
         if ((await pageOwner(tabId, frameId)) !== message.peekId) return false;
-        // Back or Forward to a page the peek showed before, from the page's
-        // own world: Firefox credits a navigation the content script starts
-        // to no site, and the header rule would miss it. The URL goes in as
-        // an argument, never through the page's DOM, where the page could
-        // read where the peek has been.
+        // Back or Forward to a page the peek showed before. Not from the
+        // page's content script: Firefox credits that navigation to no site,
+        // and the header rule would miss it. From the peek page, which frames
+        // the site: a navigation another origin starts is one the page can't
+        // see coming (no navigate event) or stop, and the rule always covers
+        // the peek page. A direct peek has no peek page: from the page's own
+        // world, where its navigate event does show the address.
         if (message.action.type === 'replace') {
+          const request: ToPeekPage = { type: 'peek:replace-site', peekId: message.peekId, url: message.action.url };
+          // The peek page is the page frame's parent (a direct peek's parent
+          // is the host page). Firefox delivers to it only by frame, not by
+          // runtime.sendMessage.
+          const parent = (await browser.webNavigation.getFrame({ tabId, frameId }).catch(() => null))?.parentFrameId;
+          if (parent && parent > 0 && (await browser.tabs.sendMessage(tabId, request, { frameId: parent }).catch(() => false)) === true) return true;
           const replaced = await browser.scripting.executeScript({
             target: { tabId, frameIds: [frameId] },
             world: 'MAIN',

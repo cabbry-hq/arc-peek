@@ -109,6 +109,23 @@ assert.deepEqual(modal.snapshot(), { urls: [a, a, a], index: 2 });
 assert.deepEqual(modal.go('back'), { type: 'traverse', key: 'page', delta: -1 }, 'the modal closes natively');
 modal.update({ url: a, history: { key: 'page', back: 'first', forward: 'modal' } });
 assert.deepEqual(modal.go('back'), { type: 'replace', url: a }, 'reloaded, never traversed across the host');
+// Forward from an entry the host's history moved under (the host went Back
+// after the tile closed its modal) is a replacement too.
+const ahead = new PeekHistory();
+ahead.update({ url: a, history: { key: 'page' } });
+ahead.update({ url: a, history: { key: 'modal', back: 'page' } });
+ahead.update({ url: a, history: { key: 'page', forward: 'modal' } });
+ahead.hostEntryChanged();
+assert.deepEqual(ahead.go('forward'), { type: 'replace', url: a }, 'never a native step that moves the host');
+// Back to a page that answers 204, then the page still showing opens a modal
+// before the failure is known: the modal is a new step, Back is over.
+const late = new PeekHistory();
+late.update({ url: a, history: { key: 'a' } });
+late.update({ url: b, history: { key: 'b' } });
+assert.deepEqual(late.go('back'), { type: 'replace', url: a });
+assert.equal(late.update({ url: b, history: { key: 'b-modal', back: 'b', pushed: true } }), true);
+assert.deepEqual(late.snapshot(), { urls: [a, b, b], index: 2 }, 'the modal follows b, a is kept');
+assert.deepEqual(late.go('back'), { type: 'traverse', key: 'b', delta: -1 }, 'and closes natively');
 // A step pending when the host adds its entry lands past that entry too.
 const pending = new PeekHistory();
 const z = 'https://a.test/z';

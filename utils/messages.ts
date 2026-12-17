@@ -12,6 +12,8 @@ export interface PageState {
      * counts as a new step. False: that replacement failed.
      */
     push?: boolean;
+    /** The page itself added this entry natively (a same-URL pushState). */
+    pushed?: boolean;
   };
 }
 
@@ -92,6 +94,9 @@ export type ToBackground =
   | { type: 'peek:surface'; color: string }
   /** Save a settings change. The background is the only writer. */
   | { type: 'settings:update'; patch: Partial<Settings> };
+
+/** From the background to the peek page of peek `peekId`: load `url` in its frame, as a replacement. */
+export type ToPeekPage = { type: 'peek:replace-site'; peekId: string; url: string };
 
 /** Messages the background sends to a tab's content scripts. */
 export type ToContent =

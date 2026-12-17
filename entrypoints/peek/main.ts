@@ -1,4 +1,4 @@
-import { sendToBackground } from '@/utils/messages';
+import { sendToBackground, type ToPeekPage } from '@/utils/messages';
 
 /**
  * The peek page sits between the website the user is reading and the site
@@ -33,6 +33,19 @@ if (url && /^https?:\/\//i.test(url)) {
 }
 
 function showSite(url: string) {
+  const frame = frameSite(url);
+  // Back and Forward to a page the peek showed before (see peek:control).
+  // Only once verified: a copy of this page some site embeds never listens.
+  const peekId = params.get('id');
+  browser.runtime.onMessage.addListener((message: ToPeekPage, _sender, sendResponse) => {
+    if (message?.type !== 'peek:replace-site' || message.peekId !== peekId) return;
+    if (!/^https?:\/\//i.test(message.url) || !frame.contentWindow) return;
+    frame.contentWindow.location.replace(message.url);
+    sendResponse(true);
+  });
+}
+
+function frameSite(url: string) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
   // In Firefox, this page's origin (moz-extension://<a random id per install>)
@@ -58,13 +71,15 @@ function showSite(url: string) {
   }, { once: true });
   // Focus that reaches this page (a tile brought to the front focuses its
   // frame) goes on to the site: keys belong there. This page may still list
-  // the frame as its active element from before, and then frame.focus() does
-  // nothing; the frame's window takes it either way.
+  // the frame as its active element from before; focus() alone then does
+  // nothing, so the frame is blurred first. A task later: during the focus
+  // event, Chromium drops focus moved into another process's frame.
   window.addEventListener('focus', () => setTimeout(() => {
     if (!frame.isConnected || !document.hasFocus()) return;
     if (document.activeElement === frame) frame.blur();
     frame.focus();
   }));
+  return frame;
 }
 
 // Focus is here before the previewed page loads, or if it has no content script.

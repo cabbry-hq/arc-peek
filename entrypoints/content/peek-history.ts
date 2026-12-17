@@ -1,9 +1,9 @@
 import type { FloatingPeek, PageAction, PageState } from '@/utils/messages';
 
 /**
- * `crossed`: another history (the host page's, or another peek's) added an
- * entry while this one showed. A native step back from here would undo that
- * entry instead of this page's own.
+ * `crossed`: another history (the host page's, or another peek's) changed
+ * while this entry showed. A native step from here, either way, would move
+ * that history instead of this page.
  */
 type Entry = { url: string; key?: string; crossed?: boolean };
 type Direction = 'back' | 'forward';
@@ -51,6 +51,9 @@ export class PeekHistory {
     let fresh = false;
     const { key } = history;
     const current = this.entries[this.index];
+    // The page still showing added a step of its own: a step still pending
+    // (Back to a page that answered 204) never came.
+    if (history.pushed) this.replacing = undefined;
     if (history.push) {
       // From the page still showing (not the one Back or Forward is loading):
       // a new step, and the pending one never came (a 204, a failed load).
@@ -121,11 +124,11 @@ export class PeekHistory {
     const target = this.index + delta;
     const { key, url } = this.entries[target]!;
     const adjacent = delta === -1 ? this.page?.back : delta === 1 ? this.page?.forward : undefined;
-    const crossing = delta < 0 && this.entries[this.index]?.crossed;
-    // By delta, not key: a key names the entry's first step in the tab's
-    // history, from before any host entry that came after it.
-    if (key && !crossing && key === adjacent) return { type: 'traverse', key, delta };
+    // Native: by delta, not key, since a key names the entry's first step in
+    // the tab's history, from before any host entry that came after it. Either
+    // way lands on `target` (the page may still replace instead, see controlPage).
     this.replacing = target;
+    if (key && !this.entries[this.index]?.crossed && key === adjacent) return { type: 'traverse', key, delta };
     this.pushing = false;
     return { type: 'replace', url };
   }

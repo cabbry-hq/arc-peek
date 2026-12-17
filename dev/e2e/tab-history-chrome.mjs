@@ -44,6 +44,20 @@ try {
   await page.waitForTimeout(800);
   check('its history.back() closed it, on the same page', !(await modal()) && where() === '?q=arc', where());
   check('and the host page stayed', page.url().endsWith('/corners.html'), page.url());
+  // Again, but a frame of the host page adds a step of its own meanwhile:
+  // Back mustn't undo that step. The peek's page loads again instead.
+  await peeked().evaluate(() => document.getElementById('modal').click());
+  await page.waitForTimeout(300);
+  await page.evaluate(() => new Promise((done) => {
+    const frame = Object.assign(document.createElement('iframe'), { id: 'host-frame', src: '/test-page.html' });
+    frame.onload = () => { frame.contentWindow.history.pushState(null, '', '?pushed'); done(); };
+    document.body.append(frame);
+  }));
+  await peeked().evaluate(() => document.getElementById('close').click());
+  await page.waitForTimeout(1200);
+  const hostFrame = await page.evaluate(() => document.getElementById('host-frame').contentWindow.location.search);
+  check('a host frame’s own step survives the peek’s Back', hostFrame === '?pushed', hostFrame);
+  check('and the modal closed', !(await modal()) && where() === '?q=arc', where());
 } finally {
   await ctx.close();
 }

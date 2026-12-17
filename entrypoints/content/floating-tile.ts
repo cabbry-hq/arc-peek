@@ -188,7 +188,8 @@ export class FloatingTile {
     this.dialog.showPopover();
     this.onModal(false);
     this.mode = mode;
-    this.box = this.fit(box);
+    // A tile floated before the page was ready may hold this spot already.
+    this.box = mode === 'floating' ? this.clearOfOthers(this.fit(box)) : this.fit(box);
     this.corner = corner;
     this.shrunkTo = { ...(shrunkTo ?? corner) };
     if (mode === 'mini' && typeof arrival === 'number') {

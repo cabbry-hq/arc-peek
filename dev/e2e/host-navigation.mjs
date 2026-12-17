@@ -32,8 +32,13 @@ const server = createServer({
     return;
   }
   if (req.url.startsWith('/plain')) {
-    // Reports any of the extension's events that carries a URL.
+    // Reports any URL it hears it is leaving for: from the extension's events,
+    // or from its own navigate event.
     res.writeHead(200, { 'content-type': 'text/html' }).end(`<title>Plain</title><h1 id="plain">Plain</h1><script>
+      // The page's own view of where it is going (the Navigation API).
+      window.navigation?.addEventListener('navigate', (event) => {
+        if (!event.destination.url.includes('/plain')) fetch('/leak?' + encodeURIComponent(event.destination.url), { keepalive: true });
+      });
       for (const type of ['arc-peek:replace', 'arc-peek:push', 'arc-peek:traverse']) {
         addEventListener(type, (event) => {
           if (typeof event.detail === 'string') fetch('/leak?' + encodeURIComponent(event.detail), { keepalive: true });
