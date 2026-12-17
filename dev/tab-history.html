@@ -18,9 +18,20 @@
       document.getElementById('back').onclick = () => history.back();
       // A modal that is a history entry of its own: Back closes it.
       const dialog = document.getElementById('dialog');
-      document.getElementById('modal').onclick = () => { history.pushState({ modal: true }, ''); dialog.hidden = false; };
+      // Each click is one more step (a modal over a modal); drawn from state,
+      // on load too.
+      document.getElementById('modal').onclick = () => {
+        const depth = (history.state?.modal ?? 0) + 1;
+        history.pushState({ modal: depth }, '');
+        dialog.hidden = false;
+        dialog.dataset.depth = depth;
+      };
+      if (history.state?.modal) { dialog.hidden = false; dialog.dataset.depth = history.state.modal; }
       document.getElementById('close').onclick = () => history.back();
-      addEventListener('popstate', (event) => { dialog.hidden = !event.state?.modal; });
+      addEventListener('popstate', (event) => {
+        dialog.hidden = !event.state?.modal;
+        dialog.dataset.depth = event.state?.modal ?? 0;
+      });
       // A page that routes links itself with the Navigation API.
       window.loadedAt = performance.timeOrigin;
       window.interceptErrors = [];

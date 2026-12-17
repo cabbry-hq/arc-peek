@@ -18,5 +18,11 @@
     <!-- A cookie banner: a non-modal dialog that stays up. Escape is the peek's
          unless the user is in it. -->
     <div id="banner" role="dialog" aria-label="Cookies">We use cookies. <button>Accept</button></div>
+    <!-- A web component's modal dialog, inside its shadow root. -->
+    <div id="widget"></div>
+    <script>
+      document.getElementById('widget').attachShadow({ mode: 'open' }).innerHTML =
+        '<dialog id="shadow-dialog">In a shadow root <button>OK</button></dialog>';
+    </script>
   </body>
 </html>

@@ -40,6 +40,12 @@ function pageHasOpenLayer(): boolean {
     // :popover-open isn't supported here
   }
   if (focused) {
+    // A layer the user is in, inside a shadow root the selectors above
+    // can't see into (a web component's modal dialog).
+    for (let at: Element | null = focused; at; at = ((at.getRootNode() as ShadowRoot).host ?? null)) {
+      const layer = at.closest<HTMLElement>(LAYERS);
+      if (layer && shows(layer)) return true;
+    }
     // An open combobox, menu button or disclosure the user is in.
     if (focused.closest('[aria-expanded="true"]')) return true;
     // Text in a search field: Escape clears it.

@@ -46,6 +46,19 @@ try {
   await escape();
   assert(!(await locked()), 'a cookie banner alone doesn’t hold Escape');
 
+  // A modal dialog inside a web component's shadow root holds Escape too.
+  await openPeek();
+  await inside(() => {
+    const dialog = document.getElementById('widget').shadowRoot.getElementById('shadow-dialog');
+    dialog.addEventListener('cancel', (event) => event.preventDefault()); // stays up, like a dialog that asks first
+    dialog.showModal();
+  });
+  await escape();
+  assert(await locked(), 'a shadow-root modal dialog: Escape is the page’s');
+  await inside(() => document.getElementById('widget').shadowRoot.getElementById('shadow-dialog').close());
+  await escape();
+  assert(!(await locked()), 'closed, Escape closes the peek again');
+
   // An overlay that ignores Escape keeps the peek open on single presses...
   await openPeek();
   await inside(() => { document.getElementById('sticky').style.display = 'block'; document.body.focus(); });

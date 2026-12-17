@@ -128,8 +128,8 @@ export class PeekHistory {
     // the tab's history, from before any host entry that came after it. Either
     // way lands on `target` (the page may still replace instead, see controlPage).
     this.replacing = target;
-    if (key && !this.entries[this.index]?.crossed && key === adjacent) return { type: 'traverse', key, delta };
     this.pushing = false;
+    if (key && !this.entries[this.index]?.crossed && key === adjacent) return { type: 'traverse', key, delta };
     return { type: 'replace', url };
   }
 }

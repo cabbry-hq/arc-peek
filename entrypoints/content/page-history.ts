@@ -112,6 +112,31 @@ function withholdsReferrer(source: Element | null | undefined) {
 
 /** Entries this page pushed natively, with the tab's history length right after. */
 const ownSteps = new Map<string, number>();
+/** Browsers keep this many entries per tab; past it a push no longer adds to history.length. */
+const HISTORY_CAP = 50;
+
+/**
+ * Whether the tab's steps from entry `from` of this page to the newest are
+ * all this page's own pushes, back to back: then a step through the tab's
+ * history moves this page and nothing else. A frame of the host page adds
+ * entries we never hear of; one in between shows in the lengths. (One that
+ * only walks its own history meanwhile can't be seen from here.)
+ */
+function ownRun(entries: { key: string }[], from: number) {
+  if (history.length >= HISTORY_CAP) return false;
+  let next: number | undefined;
+  for (const entry of entries.slice(from)) {
+    const length = ownSteps.get(entry.key);
+    if (length === undefined || (next !== undefined && length !== next)) return false;
+    next = length + 1;
+  }
+  return next !== undefined && next - 1 === history.length;
+}
+
+function withoutHash(url: string) {
+  const hash = url.indexOf('#');
+  return hash === -1 ? url : url.slice(0, hash);
+}
 
 export function controlPage(action: PageAction) {
   if (action.type === 'reload') {
@@ -130,19 +155,26 @@ export function controlPage(action: PageAction) {
     if (/^https?:/i.test(action.url)) location.replace(action.url);
     return;
   }
-  // The adjacent entry, if it is still the one meant. A step through the
-  // tab's history moves this page only if that step is the page's own push
-  // with nothing added to the tab since (a frame of the host page can add
-  // entries we never hear of). (This world's history is the browser's own,
-  // not the one the page patched.)
+  // The adjacent entry, if it is still the one meant. (This world's history
+  // is the browser's own, not the one the page patched.)
   const current = navigation?.currentEntry;
-  const target = current && navigation?.entries()[current.index + action.delta];
+  const entries = navigation?.entries() ?? [];
+  const target = current && entries[current.index + action.delta];
   if (current && target?.key === action.key) {
-    const own = ownSteps.get(action.delta < 0 ? current.key : target.key);
-    if (Math.abs(action.delta) === 1 && own === history.length) history.go(action.delta);
-    // Otherwise load it again: the page's own entry, so its address is no
-    // news to it.
-    else if (target.url && /^https?:/i.test(target.url)) replace(target.url);
+    // Back undoes the step that made the current entry; Forward redoes the
+    // target's.
+    if (Math.abs(action.delta) === 1 && ownRun(entries, action.delta < 0 ? current.index : current.index + action.delta)) {
+      history.go(action.delta);
+    } else if (target.url && /^https?:/i.test(target.url)) {
+      // Load it again: the page's own entry, so its address is no news to
+      // it. The same document: leave the step's state behind too (a page
+      // drawing a modal from history.state), and a #fragment alone loads
+      // nothing.
+      if (withoutHash(target.url) === withoutHash(location.href)) {
+        history.replaceState(null, '', target.url);
+        location.reload();
+      } else replace(target.url);
+    }
     return;
   }
   // A stale key fails safely if the page changed while the command was in flight.

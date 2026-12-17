@@ -44,6 +44,19 @@ try {
   await page.waitForTimeout(800);
   check('its history.back() closed it, on the same page', !(await modal()) && where() === '?q=arc', where());
   check('and the host page stayed', page.url().endsWith('/corners.html'), page.url());
+  // A modal over a modal: two steps of the page's own, each closed natively
+  // (popstate, no reload, nothing typed lost).
+  const depth = () => peeked().evaluate(() => Number(document.getElementById('dialog').dataset.depth ?? 0));
+  const loaded = await peeked().evaluate(() => loadedAt);
+  await peeked().evaluate(() => { document.getElementById('modal').click(); document.getElementById('modal').click(); });
+  await page.waitForTimeout(300);
+  check('two modals open', await depth() === 2 && await modal());
+  for (const left of [1, 0]) {
+    await peeked().evaluate(() => document.getElementById('close').click());
+    await page.waitForTimeout(800);
+    check(`Back leaves ${left} open`, await depth() === left && (await modal()) === (left > 0), await depth());
+  }
+  check('without a reload', await peeked().evaluate(() => loadedAt) === loaded);
   // Again, but a frame of the host page adds a step of its own meanwhile:
   // Back mustn't undo that step. The peek's page loads again instead.
   await peeked().evaluate(() => document.getElementById('modal').click());

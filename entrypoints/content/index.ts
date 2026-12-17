@@ -409,7 +409,8 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   // Some apps wipe foreign elements from <html>. A peek removed that way must
   // still be closed, or the scroll lock and header rule would stay behind.
   const observer = new MutationObserver(() => {
-    for (const view of stack) if (!view.isAttached) void view.close();
+    // A copy: close() takes the view out of the stack as it goes.
+    for (const view of [...stack]) if (!view.isAttached) void view.close();
   });
   ctx.onInvalidated(() => observer.disconnect());
 

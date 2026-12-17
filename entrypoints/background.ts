@@ -420,7 +420,8 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         // the site: a navigation another origin starts is one the page can't
         // see coming (no navigate event) or stop, and the rule always covers
         // the peek page. A direct peek has no peek page: from the page's own
-        // world, where its navigate event does show the address.
+        // world, where its navigate event shows the address, and the page
+        // can cancel it (a known limit of direct peeks: the host's own site).
         if (message.action.type === 'replace') {
           const request: ToPeekPage = { type: 'peek:replace-site', peekId: message.peekId, url: message.action.url };
           // The peek page is the page frame's parent (a direct peek's parent
