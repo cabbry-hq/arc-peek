@@ -130,6 +130,10 @@ export class PeekHistory {
     this.replacing = target;
     this.pushing = false;
     if (key && !this.entries[this.index]?.crossed && key === adjacent) return { type: 'traverse', key, delta };
+    // The same document (a modal's entry, a #fragment): a replacement would
+    // keep the step's state, or load nothing at all.
+    const current = this.entries[this.index];
+    if (current && withoutHash(current.url) === withoutHash(url)) return { type: 'restate', url };
     return { type: 'replace', url };
   }
 }

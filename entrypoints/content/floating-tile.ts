@@ -139,6 +139,11 @@ export class FloatingTile {
     return this.mode === 'sheet';
   }
 
+  /** Where the thumbnail sits, while the tile is one. */
+  get thumbBox(): Box | null {
+    return this.mode === 'mini' ? this.thumbnail() : null;
+  }
+
   /** The box of a tile showing at full size, for the others to stay clear of. */
   get fullBox(): Box | null {
     return this.mode === 'floating' ? this.box : null;
@@ -245,6 +250,8 @@ export class FloatingTile {
         width,
         height: Math.round(Math.min(720, dialog.clientHeight * 0.68)),
       }));
+      // A tile staying full size leaves the thumbnails in reach.
+      if (mode === 'floating') this.box = this.clearOfThumbnails(this.box);
       // Straight from the sheet to the thumbnail: the corner nearest the tile.
       if (mode === 'mini') this.nearestCorner(this.box);
     } else if (mode === 'sheet') {
@@ -277,6 +284,17 @@ export class FloatingTile {
     });
     for (let i = 0; i < MAX_TILES && taken(box); i++) {
       box = this.fit({ ...box, x: box.x - CASCADE, y: box.y + CASCADE });
+    }
+    return box;
+  }
+
+  /** `box`, moved left of any thumbnail it would cover (bar included), so each stays in reach. */
+  private clearOfThumbnails(box: Box) {
+    for (const other of this.layout.others(this)) {
+      const thumb = other.thumbBox;
+      const covers = thumb && thumb.x < box.x + box.width && box.x < thumb.x + thumb.width
+        && thumb.y < box.y + box.height && box.y - this.bar < thumb.y + thumb.height;
+      if (covers) box = this.fit({ ...box, x: thumb.x - GAP - box.width });
     }
     return box;
   }

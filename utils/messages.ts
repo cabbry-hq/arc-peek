@@ -1,7 +1,9 @@
 import type { Settings } from './settings';
 
 export type PageAction = { type: 'reload' } | { type: 'stop' }
-  | { type: 'traverse'; key: string; delta: number } | { type: 'replace'; url: string };
+  | { type: 'traverse'; key: string; delta: number } | { type: 'replace'; url: string }
+  /** A step to the document showing now (a modal's entry): reload it without the step's state. */
+  | { type: 'restate'; url: string };
 export interface PageState {
   url: string;
   /** Present once the page's content script can handle commands. */

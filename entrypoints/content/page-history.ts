@@ -133,6 +133,16 @@ function ownRun(entries: { key: string }[], from: number) {
   return next !== undefined && next - 1 === history.length;
 }
 
+/**
+ * A step to the document showing now, loaded again: the step's state is left
+ * behind (a page drawing a modal from history.state), and a #fragment alone
+ * would load nothing.
+ */
+function restate(url: string) {
+  history.replaceState(null, '', url);
+  location.reload();
+}
+
 function withoutHash(url: string) {
   const hash = url.indexOf('#');
   return hash === -1 ? url : url.slice(0, hash);
@@ -146,6 +156,10 @@ export function controlPage(action: PageAction) {
   if (action.type === 'stop') {
     // Also cancels a navigation of this frame that hasn't committed yet.
     window.stop();
+    return;
+  }
+  if (action.type === 'restate') {
+    if (/^https?:/i.test(action.url) && withoutHash(action.url) === withoutHash(location.href)) restate(action.url);
     return;
   }
   if (action.type === 'replace') {
@@ -166,14 +180,9 @@ export function controlPage(action: PageAction) {
     if (Math.abs(action.delta) === 1 && ownRun(entries, action.delta < 0 ? current.index : current.index + action.delta)) {
       history.go(action.delta);
     } else if (target.url && /^https?:/i.test(target.url)) {
-      // Load it again: the page's own entry, so its address is no news to
-      // it. The same document: leave the step's state behind too (a page
-      // drawing a modal from history.state), and a #fragment alone loads
-      // nothing.
-      if (withoutHash(target.url) === withoutHash(location.href)) {
-        history.replaceState(null, '', target.url);
-        location.reload();
-      } else replace(target.url);
+      // Load it again: the page's own entry, so its address is no news to it.
+      if (withoutHash(target.url) === withoutHash(location.href)) restate(target.url);
+      else replace(target.url);
     }
     return;
   }

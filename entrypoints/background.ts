@@ -407,7 +407,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         return !!peekId && sendToTab(tabId, { type: 'peek:traverse', peekId, delta: message.delta });
       });
     case 'peek:control':
-      if (!fromTop || (message.action.type === 'replace' && !isWebUrl(message.action.url))) return false;
+      if (!fromTop || ((message.action.type === 'replace' || message.action.type === 'restate') && !isWebUrl(message.action.url))) return false;
       return inTab(tabId, async () => {
         if (!(await isOpen(tabId, message.peekId))) return false;
         const frameId = await storage.getItem<number>(pageKey(tabId, message.peekId));

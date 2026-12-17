@@ -71,6 +71,17 @@ try {
   const hostFrame = await page.evaluate(() => document.getElementById('host-frame').contentWindow.location.search);
   check('a host frame’s own step survives the peek’s Back', hostFrame === '?pushed', hostFrame);
   check('and the modal closed', !(await modal()) && where() === '?q=arc', where());
+  // The host page itself adds a step (a single-page app's route) while the
+  // modal is up: Back closes the modal with a reload that leaves its state
+  // behind, and the host's route stays.
+  await peeked().evaluate(() => document.getElementById('modal').click());
+  await page.waitForTimeout(300);
+  await page.evaluate(() => history.pushState(null, '', '?inbox'));
+  await page.waitForTimeout(300);
+  await peeked().evaluate(() => document.getElementById('close').click());
+  await page.waitForTimeout(1500);
+  check('after a host route, Back still closes the modal', !(await modal()) && where() === '?q=arc', where());
+  check('and the host keeps its route', page.url().endsWith('/corners.html?inbox'), page.url());
 } finally {
   await ctx.close();
 }

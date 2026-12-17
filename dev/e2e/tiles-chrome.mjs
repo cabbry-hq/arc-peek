@@ -49,6 +49,29 @@ try {
   await page.waitForTimeout(400);
   check('a click in B takes focus from A', !(await frameA.evaluate(() => document.hasFocus())));
   await typeInto(97, 'and a field inside a shadow root', () => document.getElementById('shadow-host').shadowRoot.getElementById('inner').value);
+
+  // A thumbnail in the top-right corner, then a new tile floats: it stays
+  // clear of the thumbnail (233 × 188 at x 1191..1424, y 16..204), which
+  // the user can still click.
+  const second = await ctx.newPage();
+  await second.setViewportSize({ width: 1440, height: 900 });
+  await second.goto('https://example.com/');
+  const floatIn = async (href) => {
+    await second.evaluate((href) => { document.getElementById('l').href = href; }, href);
+    await second.click('#l', { modifiers: ['Shift'] });
+    await second.waitForTimeout(1800);
+    await second.mouse.click(1274, 45); // sheet minimize
+    await second.waitForTimeout(800);
+  };
+  await floatIn('https://a.test/');
+  await second.mouse.click(1348, 34); // A's shrink
+  await second.waitForTimeout(600);
+  await floatIn('https://b.test/');
+  const atThumb = await second.evaluate(() => {
+    const hosts = [...document.querySelectorAll('arc-peek-view')];
+    return hosts.indexOf(document.elementFromPoint(1307, 110));
+  });
+  check('a new tile leaves the thumbnail in the corner in reach', atThumb === 0, atThumb);
 } finally {
   await ctx.close();
 }

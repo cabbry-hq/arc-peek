@@ -29,9 +29,9 @@ update(a, 'again');
 update(a + '#hash', 'hash', { back: 'again' });
 assert(!history.canGo('forward'));
 history.hostEntryChanged();
-assert.deepEqual(history.go('back'), { type: 'replace', url: a });
+assert.deepEqual(history.go('back'), { type: 'restate', url: a });
 update(a, 'hash'); // a replacement can reuse the outgoing key
-assert.deepEqual(history.go('forward'), { type: 'replace', url: a + '#hash' });
+assert.deepEqual(history.go('forward'), { type: 'restate', url: a + '#hash' });
 
 // Kept out of the tab's history: each new page replaces the entry, reusing
 // its key, and the page announces it first with `push`.
@@ -108,7 +108,7 @@ assert.equal(modal.update({ url: a, history: { key: 'modal', back: 'page' } }), 
 assert.deepEqual(modal.snapshot(), { urls: [a, a, a], index: 2 });
 assert.deepEqual(modal.go('back'), { type: 'traverse', key: 'page', delta: -1 }, 'the modal closes natively');
 modal.update({ url: a, history: { key: 'page', back: 'first', forward: 'modal' } });
-assert.deepEqual(modal.go('back'), { type: 'replace', url: a }, 'reloaded, never traversed across the host');
+assert.deepEqual(modal.go('back'), { type: 'restate', url: a }, 'reloaded without its state, never traversed across the host');
 // Forward from an entry the host's history moved under (the host went Back
 // after the tile closed its modal) is a replacement too.
 const ahead = new PeekHistory();
@@ -116,7 +116,7 @@ ahead.update({ url: a, history: { key: 'page' } });
 ahead.update({ url: a, history: { key: 'modal', back: 'page' } });
 ahead.update({ url: a, history: { key: 'page', forward: 'modal' } });
 ahead.hostEntryChanged();
-assert.deepEqual(ahead.go('forward'), { type: 'replace', url: a }, 'never a native step that moves the host');
+assert.deepEqual(ahead.go('forward'), { type: 'restate', url: a }, 'never a native step that moves the host');
 // Back to a page that answers 204, then the page still showing opens a modal
 // before the failure is known: the modal is a new step, Back is over.
 const late = new PeekHistory();
