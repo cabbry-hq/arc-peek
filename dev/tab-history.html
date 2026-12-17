@@ -9,11 +9,18 @@
     <h1>Tab history</h1>
     <p>Peeked, every step here should stay out of the tab's own Back button.</p>
     <p><a id="next" href="?page=2">Next page</a> · <a id="jump" href="#far">Jump down</a> · <button id="spa" type="button">pushState</button> · <a id="routed" href="?routed=1">Routed by the page</a> · <button id="back" type="button">history.back()</button></p>
+    <p><button id="modal" type="button">Open a modal (pushState, same URL)</button></p>
+    <div id="dialog" hidden>A modal <button id="close" type="button">Close (history.back)</button></div>
     <form id="search" action=""><input name="q" value="arc" /><button>Search (GET)</button></form>
     <p id="far">Far down</p>
     <script>
       document.getElementById('spa').onclick = () => history.pushState({ spa: true }, '', '?route=spa');
       document.getElementById('back').onclick = () => history.back();
+      // A modal that is a history entry of its own: Back closes it.
+      const dialog = document.getElementById('dialog');
+      document.getElementById('modal').onclick = () => { history.pushState({ modal: true }, ''); dialog.hidden = false; };
+      document.getElementById('close').onclick = () => history.back();
+      addEventListener('popstate', (event) => { dialog.hidden = !event.state?.modal; });
       // A page that routes links itself with the Navigation API.
       window.loadedAt = performance.timeOrigin;
       window.interceptErrors = [];

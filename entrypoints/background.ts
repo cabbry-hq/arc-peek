@@ -12,14 +12,13 @@ import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT, patchPageHistory } from '@/u
  * www.example.com, a login hop, Google's /url?q= tracker), a #fragment, or a
  * non-ASCII URL slipped past it and the site's X-Frame-Options still applied.
  *
- * Now the rule is scoped to the tab instead of the URL: while a peek is open in
- * a tab, every sub-frame response in that tab has its anti-framing headers
- * removed, whatever URL it ends up on. The rule is removed when the peek
- * closes, the tab navigates, or the tab closes.
- *
- * Not narrowed to requests the peek starts (excludedInitiatorDomains with the
- * host page's domain): that also covers its subdomains, so a GitHub page
- * peeked from GitHub would refuse every link clicked inside it.
+ * Now the rule is scoped to the tab and to who starts the navigation, not to
+ * the URL: while a peek is open in a tab, a sub-frame response has its
+ * anti-framing headers removed, whatever URL it ends up on, when the peek page
+ * started the load, or a page from a site the peek has shown (a link clicked
+ * in it, a frame it embeds). Other frames in the tab keep their protection.
+ * The rule is removed when the peek closes, the tab navigates, or the tab
+ * closes. A peek of the host's own site has to cover that site's frames too.
  *
  * Trade-off: DNR can remove a header but not edit it, so the previewed page
  * loses its whole CSP, not just frame-ancestors, while it is in a peek.
@@ -28,6 +27,9 @@ import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT, patchPageHistory } from '@/u
  * scripts) is detected below and handed to a popup window, so a peek never
  * ends on a dead frame.
  */
+/** This extension's host (its id in Chrome, a per-install id in Firefox): the peek page's navigations start here. */
+const EXTENSION_HOST = new URL(browser.runtime.getURL('/')).hostname;
+
 const STRIPPED_RESPONSE_HEADERS = [
   'x-frame-options',
   'content-security-policy',
@@ -196,6 +198,7 @@ export default defineBackground(() => {
       if (!owner) return;
       await storage.setItem(committedKey(tabId, owner.slot), true);
       await setPageFrame(tabId, owner.peek.id, frameId);
+      if (isWebUrl(details.url)) await allowInitiator(tabId, owner.peek.id, new URL(details.url).hostname);
       // Show the committed URL even if this document cannot run content
       // scripts. Its own script will report which history entries it can use.
       if (isWebUrl(details.url)) {
@@ -232,6 +235,17 @@ export default defineBackground(() => {
       const owner = await peekOfNavigation(tabId, details.frameId, details.parentFrameId);
       if (!owner) return;
       const { peek, slot } = owner;
+      // Nothing committed: the peek's history forgets the step it expected.
+      // An abort can be Firefox moving the load to another process: only if
+      // no navigation started after it.
+      const failed = () => reportLoading(tabId, details.frameId, false, details.url);
+      if (error !== 'net::ERR_ABORTED') await failed();
+      else {
+        const abortedAt = details.timeStamp;
+        setTimeout(() => void inTab(tabId, async () => {
+          if (((await storage.getItem<number>(startedKey(tabId, slot))) ?? 0) <= abortedAt) await failed();
+        }), 1000);
+      }
       if (!(await storage.getItem(committedKey(tabId, slot)))) {
         // A download, an empty (204) response or a mailto:/app link aborts the
         // frame: the browser has handled it, and a window would do it again.
@@ -327,7 +341,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     case 'peek:prepare':
       if (!fromTop || !isWebUrl(message.url)) return false;
       return inTab(tabId, async () => {
-        const ready = await allowFramingInTab(tabId, message.peekId, message.url, sender.url);
+        const ready = await allowFramingInTab(tabId, message.peekId, message.url);
         if (message.restore) {
           const tiles = await savedTiles(tabId);
           const index = tiles.findIndex((tile) => tile.peekId === message.restore);
@@ -419,6 +433,18 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         const peekId = sender.frameId ? (await framePeek(tabId, sender.frameId))?.peekId : undefined;
         return sendToTab(tabId, { type: 'peek:close-top', peekId });
       });
+    case 'peek:verify': {
+      // From the peek page, before it loads anything: true only in the frame
+      // recorded for an open peek with this id and link. A copy some page
+      // embeds with its own query string loads nothing.
+      const frameId = sender.frameId;
+      const peek = sender.url ? parsePeekPage(sender.url) : null;
+      if (!hasTab || !frameId || !peek) return false;
+      return inTab(tabId, async () => {
+        const recorded = await storage.getItem<PeekFrame>((peek.direct ? directFrameKey : peekFrameKey)(tabId, frameId));
+        return recorded?.id === peek.id && recorded.url === peek.url && (await isOpen(tabId, peek.id));
+      });
+    }
     case 'peek:upgrade-timeout': {
       // The peek page timed this itself: an http-only site can hang on the
       // https attempt instead of failing.
@@ -528,14 +554,7 @@ function recordedRuleIds(session: Record<string, unknown>) {
  * Resolves false if Chrome refused the rule: the peek then falls back instead
  * of showing a dead frame.
  */
-async function allowFramingInTab(tabId: number, peekId: string, url: string, hostUrl?: string) {
-  const host = hostUrl && URL.canParse(hostUrl) ? new URL(hostUrl).hostname : '';
-  const peeked = new URL(url).hostname;
-  // Tiles stay open while the user browses on, even to other sites. Frames
-  // the page itself loads keep their protection against being framed: only a
-  // peek of another site can afford that, since a page from the host's own
-  // site (or a subdomain) starts the peek's navigations under the host's name.
-  const sameSite = !host || peeked === host || peeked.endsWith(`.${host}`) || host.endsWith(`.${peeked}`);
+async function allowFramingInTab(tabId: number, peekId: string, url: string) {
   const peeks = await openPeeks(tabId);
   const ready = await inTab(RULES_QUEUE, async () => {
     let id = peeks[peekId];
@@ -573,11 +592,9 @@ async function allowFramingInTab(tabId: number, peekId: string, url: string, hos
               // as an iframe. Ask the same way a tab would.
               requestHeaders: [{ header: 'sec-fetch-dest', operation: 'set', value: 'document' }],
             },
-            condition: {
-              tabIds: [tabId],
-              resourceTypes: ['sub_frame'],
-              ...(!sameSite && { excludedInitiatorDomains: [host] }),
-            },
+            // Only frames the peek's own pages load (see allowInitiator):
+            // the tab's other frames keep their protection.
+            condition: { tabIds: [tabId], resourceTypes: ['sub_frame'], initiatorDomains: [EXTENSION_HOST] },
           },
         ],
       });
@@ -595,6 +612,27 @@ async function allowFramingInTab(tabId: number, peekId: string, url: string, hos
   await storage.setItem(hostKey(tabId, peekId), new URL(url).hostname);
   await updateWorkerRules();
   return true;
+}
+
+/**
+ * The header rule of peek `peekId` also covers frames that pages from
+ * `hostname` (and its subdomains) load, once the peek has shown one: a link
+ * clicked there is a navigation that page starts. Frames other sites in the
+ * tab start (the host page's own, or a frame of a second site it nests) keep
+ * their protection.
+ */
+async function allowInitiator(tabId: number, peekId: string, hostname: string) {
+  const id = (await openPeeks(tabId))[peekId];
+  if (id == null) return;
+  await inTab(RULES_QUEUE, async () => {
+    const rule = (await browser.declarativeNetRequest.getSessionRules()).find((each) => each.id === id);
+    const domains = rule?.condition.initiatorDomains;
+    if (!rule || !domains || domains.includes(hostname)) return;
+    await browser.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [id],
+      addRules: [{ ...rule, condition: { ...rule.condition, initiatorDomains: [...domains, hostname] } }],
+    });
+  }).catch((error) => console.error('[Arc Peek] could not widen the header rule', error));
 }
 
 /**
@@ -714,9 +752,10 @@ async function releasePeek(tabId: number, peekId: string) {
 }
 
 /** Drives a peek's loading bar, for the page it shows (not frames inside it). */
-async function reportLoading(tabId: number, frameId: number, loading: boolean) {
+/** `failed`: the address of a navigation that ended without a new page. */
+async function reportLoading(tabId: number, frameId: number, loading: boolean, failed?: string) {
   const peekId = await pageOwner(tabId, frameId);
-  if (peekId) await sendToTab(tabId, { type: 'peek:loading', peekId, loading });
+  if (peekId) await sendToTab(tabId, { type: 'peek:loading', peekId, loading, ...(failed && { failed }) });
 }
 
 /** The peeks open in this tab, with their header rule ids. */
@@ -817,8 +856,22 @@ async function recordPeekPage(tabId: number, frameId: number, url: string) {
   const wrapper = parsePeekPage(url);
   if (!wrapper || !(await isOpen(tabId, wrapper.id))) return false;
   const { id, url: link, direct } = wrapper;
+  // One frame per peek: the first. A page that learns the peek's address
+  // (resource timing lists its frames' loads) can't load a second copy of it.
+  const owner = await peekPageFrame(tabId, id);
+  if (owner != null && owner !== frameId) return false;
   await storage.setItem<PeekFrame>((direct ? directFrameKey : peekFrameKey)(tabId, frameId), { id, url: link });
   return true;
+}
+
+/** The frame recorded as peek `peekId`'s peek page (or direct frame), if any. */
+async function peekPageFrame(tabId: number, peekId: string) {
+  const all = await browser.storage.session.get(null);
+  for (const [key, value] of Object.entries(all)) {
+    const frame = key.match(new RegExp(`^peek-(?:frame|direct):${tabId}:(\\d+)$`))?.[1];
+    if (frame && (value as PeekFrame | undefined)?.id === peekId) return Number(frame);
+  }
+  return null;
 }
 
 /** If `frameId` is one of our peek pages, which peek is it? */

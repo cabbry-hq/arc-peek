@@ -71,6 +71,17 @@ try {
   assert.equal(await where(), '?page=2');
   assert.equal(await tabLength(), start, 'nor by walking back and forward');
 
+  // A modal kept as a history entry of the page's own (same URL) closes on Back.
+  const modal = () => inside(() => !document.getElementById('dialog').hidden);
+  await inside(() => document.getElementById('modal').click());
+  await sleep(300);
+  assert(await modal(), 'the page’s modal opened');
+  await inside(() => document.getElementById('close').click());
+  await sleep(900);
+  assert(!(await modal()), 'its history.back() closed it');
+  assert.equal(await where(), '?page=2', 'on the same page');
+  assert(await page(() => location.pathname === '/corners.html'), 'and the host page stayed');
+
   console.log(`PASS links, fragments, pushState and GET forms stay out of the tab's history (Navigation API: ${navigationApi})`);
 } finally {
   await ff.close();

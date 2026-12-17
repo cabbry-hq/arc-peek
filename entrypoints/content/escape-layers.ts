@@ -31,7 +31,7 @@ function pageHasOpenLayer(): boolean {
   for (const el of document.querySelectorAll<HTMLElement>(LAYERS)) {
     // A non-modal dialog that stays up (a cookie banner) takes Escape only
     // while the user is in it.
-    if (nonModalDialog(el) && !(focused && el.contains(focused))) continue;
+    if (nonModalDialog(el) && !(focused && containsDeep(el, focused))) continue;
     if (shows(el)) return true;
   }
   try {
@@ -67,7 +67,15 @@ function shows(el: HTMLElement): boolean {
   return width > 1 && height > 1;
 }
 
-function deepActiveElement(): Element | null {
+/** `node` is inside `el`, through any shadow roots in between. */
+function containsDeep(el: Element, node: Node): boolean {
+  for (let at: Node | null = node; at; at = (at.getRootNode() as ShadowRoot).host ?? null) {
+    if (el.contains(at)) return true;
+  }
+  return false;
+}
+
+export function deepActiveElement(): Element | null {
   let el: Element | null = document.activeElement;
   while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
   return el;

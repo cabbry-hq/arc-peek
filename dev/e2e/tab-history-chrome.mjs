@@ -35,6 +35,15 @@ try {
   check('and leaves the host page where it was', page.url().endsWith('/corners.html'), page.url());
   const end = await page.evaluate(() => history.length);
   check('nothing added to the tab’s history', end === start, start, '->', end);
+  // A modal kept as a history entry of the page's own (same URL) closes on Back.
+  const modal = () => peeked().evaluate(() => !document.getElementById('dialog').hidden);
+  await peeked().evaluate(() => document.getElementById('modal').click());
+  await page.waitForTimeout(300);
+  check('the page’s modal opened', await modal());
+  await peeked().evaluate(() => document.getElementById('close').click());
+  await page.waitForTimeout(800);
+  check('its history.back() closed it, on the same page', !(await modal()) && where() === '?q=arc', where());
+  check('and the host page stayed', page.url().endsWith('/corners.html'), page.url());
 } finally {
   await ctx.close();
 }

@@ -1,8 +1,9 @@
 // While tiles are open the user keeps working on the page, so the page's own
-// navigations go through: a button's handler, and a script redirect while
-// only tiles of other sites are open. A tile on the page's own origin still
-// can't take over the tab with a frame-buster. Tiles of another site leave
-// the page's own frames their protection against being framed.
+// navigations go through: a button's handler, a script redirect. A tile on the
+// page's own origin still can't take over the tab with a frame-buster. A site
+// that refuses to be framed still shows in a peek, but the header rule covers
+// only the peek: the host page can't frame that site directly, through a frame
+// of a second site, or through a copy of the peek page.
 // Run with the Firefox build and dev/ served on port 5180, as for floating.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -18,13 +19,26 @@ execFileSync('openssl', [
   'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
   '-keyout', join(certDir, 'key.pem'), '-out', join(certDir, 'cert.pem'),
 ], { stdio: 'ignore' });
-const fixture = readFileSync(new URL('../test-page.html', import.meta.url));
+// https://localhost/refuses refuses every framing; https://127.0.0.1/nest is a
+// second site that frames it.
 const server = createServer({
   key: readFileSync(join(certDir, 'key.pem')),
   cert: readFileSync(join(certDir, 'cert.pem')),
-}, (_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(fixture));
+}, (req, res) => {
+  if (req.url.startsWith('/nest')) {
+    res.writeHead(200, { 'content-type': 'text/html' })
+      .end(`<iframe src="https://localhost:${server.address().port}/refuses"></iframe>`);
+    return;
+  }
+  res.writeHead(200, {
+    'content-type': 'text/html',
+    'x-frame-options': 'DENY',
+    'content-security-policy': "frame-ancestors 'none'",
+  }).end('<title>Refuses</title><h1 id="shown">Refuses to be framed</h1>');
+});
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-const OTHER = `https://localhost:${server.address().port}/test-page.html`;
+const PORT = server.address().port;
+const OTHER = `https://localhost:${PORT}/refuses`;
 
 const ff = await launchFirefox(process.argv[2] ?? '.output/firefox-mv3', { insecureCerts: true });
 try {
@@ -50,7 +64,6 @@ try {
   await ff.bidi('browsingContext.setViewport', { context, viewport: { width: 1440, height: 900 } });
   await ff.navigate(context, 'http://127.0.0.1:5180/corners.html');
   await ff.openExtensionPage('/options.html');
-  const rules = () => ff.run(async () => (await browser.declarativeNetRequest.getSessionRules()).map((rule) => rule.condition));
   await ff.bidi('browsingContext.activate', { context });
 
   // 1. A tile on the page's own origin whose page busts out of frames later.
@@ -58,29 +71,60 @@ try {
   assert.equal(await peekCount(), 1, 'the tile is open');
   await sleep(2500);
   assert.equal(await path(), '/corners.html', 'its frame-buster can’t take over the tab');
-  assert((await rules()).every((condition) => !condition.excludedInitiatorDomains), 'a same-site peek keeps the tab-wide rule');
 
-  // 2. The page's own button still navigates, with that tile open.
+  // 2. The page's own button still navigates, with that tile open; so does a
+  // script redirect nobody clicked for (the tile comes back on each page).
   await addButton();
   await ff.click(context, 100, 420);
   await sleep(1500);
   assert.equal(await path(), '/test-page.html?button', 'a button’s handler navigates the tab');
+  await sleep(1000);
+  assert.equal(await peekCount(), 1, 'the tile came back');
+  await page(() => setTimeout(() => { location.href = '/test-page.html?redirect'; }, 0));
+  await sleep(1500);
+  assert.equal(await path(), '/test-page.html?redirect', 'a script redirect navigates the tab');
 
-  // 3. Only a tile of another site, in a tab of its own: a script redirect
-  // with no click goes through.
+  // 3. A tile of a site that refuses to be framed, in a tab of its own.
   context = await ff.newTab();
   await ff.bidi('browsingContext.setViewport', { context, viewport: { width: 1440, height: 900 } });
   await ff.navigate(context, 'http://127.0.0.1:5180/corners.html');
   await sleep(300);
   await float(OTHER);
   assert.equal(await peekCount(), 1, 'the other site’s tile is open');
-  const crossSite = (await rules()).find((condition) => condition.excludedInitiatorDomains);
-  assert.deepEqual(crossSite.excludedInitiatorDomains, ['127.0.0.1'], 'frames the page itself loads keep their protection');
-  await page(() => setTimeout(() => { location.href = '/test-page.html?redirect'; }, 0));
-  await sleep(1500);
-  assert.equal(await path(), '/test-page.html?redirect', 'a script redirect navigates the tab');
+  /** Whether the refusing page rendered in the frame at `path` (child indexes) under the tab. */
+  const shown = async (...path) => {
+    let [node] = await ff.tree(context);
+    for (const index of path) node = node?.children?.[index];
+    if (!node) return false;
+    return ff.evaluate(node.context, () => !!document.getElementById('shown')).catch(() => false);
+  };
+  assert(await shown(0, 0), 'the peek shows it');
+  const [peekId] = await ff.run(async () => {
+    const session = await browser.storage.session.get(null);
+    return Object.entries(session).filter(([key]) => key.startsWith('peek-tab:')).flatMap(([, peeks]) => Object.keys(peeks));
+  });
+  const origin = await ff.run(async () => browser.runtime.getURL('/peek.html'));
+  await page((frames) => {
+    for (const src of frames) {
+      const frame = document.createElement('iframe');
+      frame.src = src;
+      document.body.append(frame);
+    }
+  }, [
+    OTHER,
+    `https://127.0.0.1:${PORT}/nest`,
+    `${origin}?${new URLSearchParams({ u: OTHER, id: peekId })}`,
+    `${origin}?${new URLSearchParams({ u: OTHER, id: peekId, direct: '1' })}`,
+  ]);
+  await sleep(2000);
+  // Children: 0 the peek, then the four frames the page added.
+  assert(!(await shown(1)), 'the page can’t frame it directly');
+  assert(!(await shown(2, 0)), 'nor through a frame of a second site');
+  assert(!(await shown(3, 0)), 'nor through a copy of the peek page');
+  assert(!(await shown(4)), 'nor through a direct copy');
+  assert(await shown(0, 0), 'and the peek still shows it');
 
-  console.log('PASS host navigation with tiles open: buster blocked, button and redirect go through, page frames keep their protection');
+  console.log('PASS host navigation with tiles open: buster blocked, button and redirect go through; the header rule covers the peek only');
 } finally {
   await ff.close();
   server.close();

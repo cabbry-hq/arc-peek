@@ -6,7 +6,7 @@ import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { controlPage, watchPageHistory } from './page-history';
 import { modernScrollbars } from './scrollbars';
-import { escapeClosesPeek } from './escape-layers';
+import { deepActiveElement, escapeClosesPeek } from './escape-layers';
 import { TileLayout } from './floating-tile';
 import { PeekView } from './peek-view';
 import { reportPageSurface } from './theme';
@@ -48,8 +48,11 @@ export default defineContentScript({
       // Once the page has its styles (the tiles take their scheme from it) and
       // the background has seen this document commit, which drops the last
       // document's rules: before that, a restored tile's new rule could go too.
-      if (document.readyState !== 'loading') void restore();
-      else ctx.addEventListener(document, 'DOMContentLoaded', restore, { once: true });
+      // One frame later: a stylesheet still loading at DOMContentLoaded has
+      // applied by the first frame it would have blocked.
+      const restoreSoon = () => ctx.requestAnimationFrame(() => void restore());
+      if (document.readyState !== 'loading') restoreSoon();
+      else ctx.addEventListener(document, 'DOMContentLoaded', restoreSoon, { once: true });
       ctx.addEventListener(window, 'pageshow', (e) => {
         if (e.isTrusted && e.persisted) void restore();
       });
@@ -158,16 +161,20 @@ export default defineContentScript({
     /** What has focus in this page while the tile comes forward; undefined otherwise. */
     let focusing: Element | null | undefined;
     ctx.addEventListener(window, 'focusin', (event) => {
-      if (event.isTrusted && focusing !== undefined) focusing = event.target as Element;
+      // The field itself, also inside a shadow root.
+      if (event.isTrusted && focusing !== undefined) focusing = event.composedPath()[0] as Element;
     }, { capture: true });
     ctx.addEventListener(window, 'focus', (event) => {
       if (!event.isTrusted || event.target !== window || !insidePeek || focusing !== undefined) return;
-      const active = document.activeElement;
+      const active = deepActiveElement();
       focusing = active && active !== document.body ? active : null;
       void sendToBackground({ type: 'peek:focus' }).catch(() => {}).then(() => {
         const element = focusing;
         focusing = undefined;
-        if (element instanceof HTMLElement && element.isConnected && document.activeElement !== element) {
+        // Only while focus is still in this page: the user may have moved on.
+        // (A click on text needs nothing: the tile hands focus back to its frame.)
+        if ((element instanceof HTMLElement || element instanceof SVGElement) && document.hasFocus()
+          && element.isConnected && deepActiveElement() !== element) {
           element.focus({ preventScroll: true });
         }
       });
@@ -191,7 +198,7 @@ export default defineContentScript({
           peeks?.updatePage(message.peekId, message.state);
           break;
         case 'peek:loading':
-          peeks?.find(message.peekId)?.setLoading(message.loading);
+          peeks?.find(message.peekId)?.setLoading(message.loading, message.failed);
           break;
         case 'peek:hovered':
           if (hovered?.el.isConnected) peek(hovered.url, hovered.el, { instant: true });
@@ -306,9 +313,6 @@ function originElement(event: Event): Element | null {
   return null;
 }
 
-/** How long after a press on the page its own scripts may still navigate the tab (as transient activation). */
-const ACTIVATION_MS = 5000;
-
 /**
  * Peeks live in the top frame: up to MAX_TILES floating tiles, and one modal
  * sheet over them. While a sheet is open no other peek opens.
@@ -324,7 +328,15 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   let leaving = false;
   let scrollLock: (() => void) | null = null;
 
+  /** Saved tiles waiting for the sheet to go (see restore). */
+  let pendingRestore: SavedTile[] | null = null;
   const syncScrollLock = () => {
+    if (sheets.size === 0 && pendingRestore) {
+      const tiles = pendingRestore;
+      pendingRestore = null;
+      // The sheet's own tile, if it floated, stays open beside them.
+      queueMicrotask(() => void restoreLater(tiles));
+    }
     if (sheets.size > 0) scrollLock ??= lockScroll();
     else {
       scrollLock?.();
@@ -371,6 +383,14 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     syncScrollLock();
   };
 
+  const restoreLater = async (tiles: SavedTile[]) => {
+    const run = ++restoring;
+    for (const tile of tiles) {
+      if (run !== restoring || leaving || sheets.size > 0) return;
+      await stackApi.open(tile.url, null, { instant: true, restore: tile });
+    }
+  };
+
   const closeAll = () => {
     for (const view of [...stack]) void view.close();
   };
@@ -397,8 +417,8 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   // navigation, so while a sheet is open (the page behind it is inert) the tab
   // navigates only when the user asked for it. Tiles stay open while the user
   // works on the page, whose own scripts navigate too (a button's handler, a
-  // login redirect): then only a tile on the host's origin could be the
-  // frame-buster, and only without the user's activation.
+  // login redirect): then only a navigation to the very page a tile shows,
+  // which is what a frame-buster does, is held back.
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
   navigation?.addEventListener('currententrychange', (event) => {
     if ((event as Event & { navigationType: string }).navigationType !== 'replace') {
@@ -410,30 +430,15 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       userInitiated: boolean;
       hashChange: boolean;
       navigationType: string;
-      destination: { sameDocument: boolean };
+      destination: { url: string; sameDocument: boolean };
     };
     if (stack.length === 0 || !nav.cancelable || nav.userInitiated) return;
     // pushState / replaceState (SPA routers) don't leave the page.
     if (nav.hashChange || nav.destination.sameDocument) return;
     if (nav.navigationType === 'traverse' || nav.navigationType === 'reload') return;
-    if (sheets.size === 0) {
-      if (Date.now() - hostActivatedAt < ACTIVATION_MS) return;
-      if (!stack.some((view) => view.showsOrigin(location.origin))) return;
-    }
+    if (sheets.size === 0 && !stack.some((view) => view.shows(nav.destination.url))) return;
     nav.preventDefault();
   }, { signal: ctx.signal });
-  // The user's last press on the page itself. Not navigator.userActivation: a
-  // click inside a tile's page activates the host too, and the frame-buster of
-  // the page that click opened would then pass.
-  let hostActivatedAt = 0;
-  const activated = (event: Event) => {
-    if (event.isTrusted && !(event.target instanceof Element && event.target.localName === 'arc-peek-view')) {
-      hostActivatedAt = Date.now();
-    }
-  };
-  for (const type of ['pointerdown', 'keydown'] as const) {
-    ctx.addEventListener(window, type, activated, { capture: true, passive: true });
-  }
 
   const stackApi = {
     find: (id: string) => stack.find((view) => view.id === id),
@@ -453,8 +458,6 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       // also covers the context menu and the shortcut used inside a sheet,
       // which reach the top frame through the background.
       if (leaving || !settings || sheets.size > 0) return;
-      // The press that opened the peek was for the peek, not the page.
-      hostActivatedAt = 0;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
       const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
       const view = new PeekView({
@@ -474,6 +477,12 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
 
     /** The tab's saved tiles, back to front. Only into an empty page. */
     async restore(tiles: SavedTile[]) {
+      // A sheet the user opened before the page was ready: the tiles come
+      // back once it closes or floats.
+      if (sheets.size > 0) {
+        pendingRestore = tiles;
+        return;
+      }
       if (stack.length > 0) return;
       const run = ++restoring;
       // One after another, so they enter the top layer in their saved order.

@@ -21,7 +21,8 @@ interface NavigateEvent extends Event {
 }
 
 export function watchPageHistory(ctx: ContentScriptContext) {
-  const report = (event?: Event, push = false) => {
+  /** `push`: true before a replacement that stands for a new step, false when it then failed. */
+  const report = (event?: Event, push?: boolean) => {
     const current = navigation?.currentEntry;
     const entries = navigation?.entries();
     const history = current && entries ? {
@@ -29,7 +30,7 @@ export function watchPageHistory(ctx: ContentScriptContext) {
       replace: (event as { navigationType?: string } | undefined)?.navigationType === 'replace',
       back: entries[current.index - 1]?.key,
       forward: entries[current.index + 1]?.key,
-      ...(push && { push }),
+      ...(push !== undefined && { push }),
     } : {};
     void sendToBackground({
       type: 'peek:page', state: { url: location.href, history },
@@ -40,8 +41,9 @@ export function watchPageHistory(ctx: ContentScriptContext) {
   // Also fires for pushState, replaceState, fragment changes and traversals.
   navigation?.addEventListener('currententrychange', (event) => report(event), { signal: ctx.signal });
   keepOutOfTabHistory(ctx, (url) => {
-    // Same address: a reload in effect, not a new step.
-    if (url !== location.href) report(undefined, true);
+    // Same address: a reload in effect, not a new step. Null: it failed.
+    if (url === null) report(undefined, false);
+    else if (url !== location.href) report(undefined, true);
   });
 }
 
@@ -59,12 +61,16 @@ export function watchPageHistory(ctx: ContentScriptContext) {
  *
  * POST forms and downloads are left alone: they can't be redone safely. So
  * are links that withhold the referrer, which location.replace would send.
+ *
+ * Known limit: a page's own navigate listener sees a link click as a
+ * cancelled push, then a replace that no user started. A router that only
+ * intercepts pushes loads the next page in full instead.
  */
-function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string) => void) {
+function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string | null) => void) {
   void sendToBackground({ type: 'peek:page-world' }).catch(() => {});
   ctx.addEventListener(window, PUSH_EVENT as keyof WindowEventMap, (event) => {
     const url = (event as CustomEvent<unknown>).detail;
-    if (typeof url === 'string') pushing(url);
+    if (typeof url === 'string' || url === null) pushing(url);
   });
   ctx.addEventListener(window, TRAVERSE_EVENT as keyof WindowEventMap, (event) => {
     const delta = (event as CustomEvent<unknown>).detail;

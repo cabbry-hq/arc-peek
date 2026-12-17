@@ -41,6 +41,7 @@ export class PeekHistory {
     const { key } = history;
     const current = this.entries[this.index];
     if (history.push) this.pushing = this.replacing === undefined;
+    else if (history.push === false) this.pushing = false;
     const known = key ? this.entries.findIndex((entry) => entry.key === key) : -1;
     if (this.pushing && current && current.url !== url) {
       // A replacement standing in for a new entry: forward is discarded as
@@ -66,6 +67,17 @@ export class PeekHistory {
     }
     this.entries[this.index] = { url, key };
     return added;
+  }
+
+  /**
+   * A navigation to `url` ended without a page (a 204, a download, an error).
+   * If it was the step Back or Forward started, that step never happened; a
+   * replacement expected to stand for a new step won't come either.
+   */
+  failed(url: string) {
+    const target = this.replacing === undefined ? undefined : this.entries[this.replacing];
+    if (target && withoutHash(target.url) === withoutHash(url)) this.replacing = undefined;
+    this.pushing = false;
   }
 
   cancel() {
@@ -94,4 +106,9 @@ export class PeekHistory {
     this.pushing = false;
     return { type: 'replace', url };
   }
+}
+
+function withoutHash(url: string) {
+  const hash = url.indexOf('#');
+  return hash === -1 ? url : url.slice(0, hash);
 }

@@ -7,7 +7,10 @@ export interface PageState {
   /** Present once the page's content script can handle commands. */
   history?: {
     key?: string; back?: string; forward?: string; replace?: boolean;
-    /** The page is about to replace this entry with a new address, which counts as a new step. */
+    /**
+     * True: the page is about to replace this entry with a new address, which
+     * counts as a new step. False: that replacement failed.
+     */
     push?: boolean;
   };
 }
@@ -18,6 +21,8 @@ export interface TileState {
   corner: { right: boolean; bottom: boolean };
   /** A thumbnail's place in its corner's stack (see TileLayout): lower sits nearer the corner. */
   arrival?: number;
+  /** The corner the thumbnail was shrunk into: expanding there puts the tile back where it was. */
+  shrunkTo?: { right: boolean; bottom: boolean };
 }
 
 export interface FloatingPeek extends TileState {
@@ -63,6 +68,8 @@ export type ToBackground =
   | { type: 'peek:relay-open'; url: string; instant?: boolean }
   /** Escape was pressed inside a peek (focus was inside the previewed page). */
   | { type: 'peek:escape' }
+  /** From the peek page, before it loads the site: is it the real frame of an open peek? */
+  | { type: 'peek:verify' }
   /** From the peek page: an http:// link upgraded to https:// still hasn't shown anything. */
   | { type: 'peek:upgrade-timeout' }
   /** Sent by a previewed page that hid itself because it is framed. */
@@ -90,7 +97,8 @@ export type ToBackground =
 export type ToContent =
   | { type: 'peek:page'; peekId: string; state: PageState }
   /** The page the peek shows started or finished loading a document. */
-  | { type: 'peek:loading'; peekId: string; loading: boolean }
+  /** `failed`: the address of a navigation that ended without a new page. */
+  | { type: 'peek:loading'; peekId: string; loading: boolean; failed?: string }
   | { type: 'peek:control'; action: PageAction }
   | { type: 'peek:open'; url: string; instant?: boolean }
   /** Escape inside the page of peek `peekId` (or, without one, the top peek). */

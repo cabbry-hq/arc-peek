@@ -328,9 +328,13 @@ export class PeekView {
       .catch(() => this.history.cancel());
   }
 
-  /** Whether the page in the peek is on `origin` now (it may have navigated). */
-  showsOrigin(origin: string) {
-    return URL.canParse(this.currentUrl) && new URL(this.currentUrl).origin === origin;
+  /** Whether the peek shows `url` now (it may have navigated), whatever the #fragment. */
+  shows(url: string) {
+    const page = (address: string) => (URL.canParse(address) ? new URL(address) : null);
+    const [a, b] = [page(this.currentUrl), page(url)];
+    if (!a || !b) return false;
+    a.hash = b.hash = '';
+    return a.href === b.href;
   }
 
   hostEntryChanged() {
@@ -357,8 +361,9 @@ export class PeekView {
    * The bar along the top of the page. The background reports each document
    * the page starts and finishes; a lost "finished" can't leave it running.
    */
-  setLoading(loading: boolean) {
+  setLoading(loading: boolean, failed?: string) {
     clearTimeout(this.loadingCap);
+    if (failed) this.history.failed(failed);
     if (!this.dialog) return;
     const on = loading && !this.blockedUrl;
     this.dialog.toggleAttribute('data-loading', on);

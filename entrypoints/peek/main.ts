@@ -20,9 +20,19 @@ if (surface && CSS.supports('color', surface)) document.documentElement.style.se
 // Then the frame moves on to the site, as a replacement: a step of its own
 // would stay in the tab's history.
 const direct = params.get('direct') === '1';
-if (direct && url && /^https?:\/\//i.test(url)) location.replace(url);
 
-if (url && /^https?:\/\//i.test(url) && !direct) {
+// Pages can load this page too, with a query string of their own; while a
+// peek is open, what it loads would skip the site's protection against being
+// framed. Only the frame the background recorded for an open peek goes on.
+if (url && /^https?:\/\//i.test(url)) {
+  void sendToBackground<boolean>({ type: 'peek:verify' }).catch(() => false).then((verified) => {
+    if (!verified) return;
+    if (direct) location.replace(url);
+    else showSite(url);
+  });
+}
+
+function showSite(url: string) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
   // In Firefox, this page's origin (moz-extension://<a random id per install>)

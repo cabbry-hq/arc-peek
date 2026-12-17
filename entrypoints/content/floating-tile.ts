@@ -178,19 +178,19 @@ export class FloatingTile {
 
   snapshot(): TileState | null {
     if (this.modal) return null;
-    const { box, corner, slot } = this;
-    return { mode: this.mode === 'floating' ? 'floating' : 'mini', box, corner, arrival: slot?.arrival };
+    const { box, corner, slot, shrunkTo } = this;
+    return { mode: this.mode === 'floating' ? 'floating' : 'mini', box, corner, arrival: slot?.arrival, shrunkTo };
   }
 
   /** Open directly as a popover, without a modal frame, animation or focus grab. */
-  restore({ mode, box, corner, arrival }: TileState) {
+  restore({ mode, box, corner, arrival, shrunkTo }: TileState) {
     this.dialog.popover = 'manual';
     this.dialog.showPopover();
     this.onModal(false);
     this.mode = mode;
     this.box = this.fit(box);
     this.corner = corner;
-    this.shrunkTo = { ...corner };
+    this.shrunkTo = { ...(shrunkTo ?? corner) };
     if (mode === 'mini' && typeof arrival === 'number') {
       this.slot = { corner: { ...corner }, arrival: this.layout.arrive(arrival) };
     }

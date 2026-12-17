@@ -59,4 +59,29 @@ keep(a, { push: true });
 keep(c, { replace: true });
 assert(!kept.canGo('forward'), 'a new step discards Forward');
 assert.deepEqual(kept.go('back'), { type: 'replace', url: a });
-console.log('PASS native history, cross-site traversal, branching and host isolation; converted pushes');
+
+// A step Back that never commits (a 204) is forgotten: the next page is a new
+// step after the one shown, not a replacement of the step that failed.
+const failing = new PeekHistory();
+const d = 'https://d.test/';
+const step = (url, rest) => failing.update({ url, history: { key: 'only', ...rest } });
+step(a);
+for (const url of [b, c]) {
+  step(failing.snapshot().urls.at(-1), { push: true });
+  step(url, { replace: true });
+}
+assert.deepEqual(failing.snapshot(), { urls: [a, b, c], index: 2 });
+assert.deepEqual(failing.go('back'), { type: 'replace', url: b });
+failing.failed(b + '#ignored');
+step(c, { push: true });
+step(d, { replace: true });
+assert.deepEqual(failing.snapshot(), { urls: [a, b, c, d], index: 3 }, 'a failed Back leaves the steps alone');
+assert.deepEqual(failing.go(-3), { type: 'replace', url: a }, 'history.go(-3) from the page');
+step(a, { replace: true });
+assert.deepEqual(failing.snapshot().index, 0);
+// A pushState that replaceState then refused is no step.
+step(a, { push: true });
+step(a, { push: false });
+step(a + '?param', { replace: true });
+assert.deepEqual(failing.snapshot(), { urls: [a + '?param', b, c, d], index: 0 }, 'a refused push replaces nothing but the entry');
+console.log('PASS native history, cross-site traversal, branching and host isolation; converted pushes; failed steps');
