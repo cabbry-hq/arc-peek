@@ -71,6 +71,15 @@ try {
   const hostFrame = await page.evaluate(() => document.getElementById('host-frame').contentWindow.location.search);
   check('a host frame’s own step survives the peek’s Back', hostFrame === '?pushed', hostFrame);
   check('and the modal closed', !(await modal()) && where() === '?q=arc', where());
+  // A #fragment jump, then Back: the same document, scrolled back, what
+  // the user typed kept.
+  await peeked().evaluate(() => { scrollTo(0, 0); document.querySelector('#search input').value = 'typed'; });
+  const before = await peeked().evaluate(() => loadedAt);
+  await step('a fragment jump', () => document.getElementById('jump').click(), '?q=arc#far', 400);
+  check('scrolled to it', await peeked().evaluate(() => scrollY > 100));
+  await step('Back from the fragment', () => document.getElementById('back').click(), '?q=arc', 600);
+  const after = await peeked().evaluate(() => ({ loadedAt, y: scrollY, typed: document.querySelector('#search input').value }));
+  check('the same document, scrolled back, typing kept', after.loadedAt === before && after.y === 0 && after.typed === 'typed', JSON.stringify(after));
   // The host page itself adds a step (a single-page app's route) while the
   // modal is up: Back closes the modal with a reload that leaves its state
   // behind, and the host's route stays.

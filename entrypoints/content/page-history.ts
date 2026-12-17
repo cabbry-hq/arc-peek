@@ -92,7 +92,11 @@ function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string | 
     pushing(url);
     // A fragment jump is redone at once, so the page reads the new hash
     // straight after setting it, as it would have.
-    if (nav.hashChange) replace(url);
+    if (nav.hashChange) {
+      // Where the reader was, for Back to bring them to (see restate).
+      scrolls.set(location.href, { x: scrollX, y: scrollY });
+      replace(url);
+    }
     // Once this event's dispatch, and with it the cancelled navigation, is over.
     else setTimeout(() => replace(url), 0);
   }, { signal: ctx.signal });
@@ -133,14 +137,37 @@ function ownRun(entries: { key: string }[], from: number) {
   return next !== undefined && next - 1 === history.length;
 }
 
+/** Where the page was scrolled when it left each address for a #fragment of its own. */
+const scrolls = new Map<string, { x: number; y: number }>();
+
 /**
- * A step to the document showing now, loaded again: the step's state is left
- * behind (a page drawing a modal from history.state), and a #fragment alone
- * would load nothing.
+ * A step to the document showing now. The same address (a modal's entry):
+ * loaded again, with the step's state left behind, so a page drawing a modal
+ * from history.state shows it closed. Another #fragment: the document stays,
+ * as a native step would keep it (scroll position, what the user typed).
  */
 function restate(url: string) {
-  history.replaceState(null, '', url);
-  location.reload();
+  if (url === location.href) {
+    history.replaceState(null, '', url);
+    location.reload();
+    return;
+  }
+  const from = location.href;
+  const saved = scrolls.get(url);
+  scrolls.set(from, { x: scrollX, y: scrollY });
+  if (new URL(url).hash) {
+    location.replace(url); // a fragment navigation: hashchange, the anchor in view
+  } else {
+    try {
+      history.replaceState(history.state, '', url);
+    } catch {
+      location.replace(url); // state this world can't hand back: load it
+      return;
+    }
+    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: from, newURL: url }));
+  }
+  if (saved) window.scrollTo(saved.x, saved.y);
+  else if (!new URL(url).hash) window.scrollTo(0, 0);
 }
 
 function withoutHash(url: string) {

@@ -244,14 +244,16 @@ export class FloatingTile {
       // First float: the top-right corner, inside the viewport, clear of
       // the tiles already there.
       const width = Math.round(Math.min(760, dialog.clientWidth * 0.55));
-      this.box = this.clearOfOthers(this.fit(this.box ?? {
+      const first = this.fit({
         x: dialog.clientWidth - GAP - width,
         y: GAP + this.bar,
         width,
         height: Math.round(Math.min(720, dialog.clientHeight * 0.68)),
-      }));
-      // A tile staying full size leaves the thumbnails in reach.
-      if (mode === 'floating') this.box = this.clearOfThumbnails(this.box);
+      });
+      // A tile floating for the first time keeps the thumbnails in reach,
+      // and then the other tiles; one floating again goes back where the user
+      // had it.
+      this.box = this.clearOfOthers(this.box ? this.fit(this.box) : mode === 'floating' ? this.clearOfThumbnails(first) : first);
       // Straight from the sheet to the thumbnail: the corner nearest the tile.
       if (mode === 'mini') this.nearestCorner(this.box);
     } else if (mode === 'sheet') {
@@ -294,7 +296,8 @@ export class FloatingTile {
       const thumb = other.thumbBox;
       const covers = thumb && thumb.x < box.x + box.width && box.x < thumb.x + thumb.width
         && thumb.y < box.y + box.height && box.y - this.bar < thumb.y + thumb.height;
-      if (covers) box = this.fit({ ...box, x: thumb.x - GAP - box.width });
+      // Never past the left edge: a thumbnail there stays covered instead.
+      if (covers && thumb.x - GAP - box.width >= GAP) box = this.fit({ ...box, x: thumb.x - GAP - box.width });
     }
     return box;
   }

@@ -72,6 +72,15 @@ try {
     return hosts.indexOf(document.elementFromPoint(1307, 110));
   });
   check('a new tile leaves the thumbnail in the corner in reach', atThumb === 0, atThumb);
+  // Another: it cascades from B (B's bar still shows above it), still clear
+  // of the thumbnail.
+  await floatIn('https://b.test/');
+  await second.screenshot({ path: `${SHOTS_DIR}/tiles-chrome-cascade.png` });
+  const hits = await second.evaluate(() => {
+    const hosts = [...document.querySelectorAll('arc-peek-view')];
+    return [[1307, 110], [1120, 30], [500, 400]].map(([x, y]) => hosts.indexOf(document.elementFromPoint(x, y)));
+  });
+  check('a third tile cascades, B still shows and the thumbnail stays in reach', hits.join() === '0,1,2', JSON.stringify(hits));
 } finally {
   await ctx.close();
 }
