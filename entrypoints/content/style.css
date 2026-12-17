@@ -486,8 +486,7 @@ dialog.peek[data-tile]::backdrop {
 [data-tile='mini'] :is(.actions, .handle) {
   display: none;
 }
-[data-tile='mini'] .thumbnail,
-[data-tile='hover'] .thumbnail:hover {
+[data-tile='mini'] .thumbnail {
   display: block;
   position: absolute;
   inset: 0 auto auto 0;

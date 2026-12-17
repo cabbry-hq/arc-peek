@@ -13,7 +13,7 @@ real sites. Install dependencies in this folder with
 | `theme.mjs <extDir> <label> <light\|dark> [host]` | Frame and buttons follow the page behind; a second peek of a site starts on its remembered colour | Throwaway Chromium |
 | `fallback.mjs [extDir]` | http-only and blocked sites open in a window; Esc closes it | Throwaway Chromium |
 | `hang.mjs`, `bust.mjs` | https upgrade that never answers; same-origin frame-buster | Throwaway Chromium |
-| `floating.mjs [extDir] [--reduced]` | Local sheet, floating tile, keyboard, resize, min-preview, hover, click to pin and iframe continuity | Throwaway headless Firefox |
+| `floating.mjs [extDir] [--reduced]` | Local sheet, floating tile, keyboard, resize, min-preview that expands only on a click (which neither page sees) back where the tile was, and iframe continuity | Throwaway headless Firefox |
 | `two-peeks.mjs [extDir]` | A sheet over a floating tile: separate addresses and history, Esc closes only the sheet, the tile keeps working, floating the sheet replaces the tile and is what restores | Throwaway headless Firefox, plus its own https server on localhost |
 | `escape.mjs [extDir]` | Escape closes the page's open dialog first and then the peek; an overlay that ignores Escape keeps the peek on single presses, a double press always closes it | Throwaway headless Firefox |
 | `tile-gestures.mjs [extDir]` | The tile hangs past the left, right and bottom edges but never above the top; a double-click on a resize border (tile or sheet) goes to the thumbnail; a double-click on the compact strip brings back the full bar | Throwaway headless Firefox |

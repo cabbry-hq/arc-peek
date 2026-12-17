@@ -1,11 +1,10 @@
 import type { TileState } from '@/utils/messages';
 
 type Box = TileState['box'];
-type Mode = 'sheet' | 'floating' | 'mini' | 'hover';
+type Mode = 'sheet' | 'floating' | 'mini';
+type Corner = TileState['corner'];
 
 const GAP = 16;
-/** After shrinking to the thumbnail, how long hovering it does nothing. */
-const HOVER_BLOCK_MS = 600;
 const BAR = 36;
 /** A tile may hang off the viewport's sides and bottom, keeping this much in view. */
 const KEEP_X = 120;
@@ -23,13 +22,12 @@ export class FloatingTile {
   private mode: Mode = 'sheet';
   /** Last full-size viewport, retained while min-preview is showing. */
   private box!: Box;
-  private corner = { right: true, bottom: false };
+  private corner: Corner = { right: true, bottom: false };
+  /** The corner the thumbnail first took. Expanding there puts the tile back where it was. */
+  private shrunkTo?: Corner;
   private motion?: Animation;
   private readonly events = new AbortController();
   private gesture?: AbortController;
-  private hoverTimer?: number;
-  private waitingForExit = false;
-  private hoverBlockTimer?: number;
   private draggedThumb = false;
   private readonly grip: HTMLButtonElement;
   private readonly thumb: HTMLButtonElement;
@@ -47,14 +45,6 @@ export class FloatingTile {
     this.grip = dialog.querySelector('.grip')!;
     this.thumb = dialog.querySelector('.thumbnail')!;
     const { signal } = this.events;
-    // A tab switch or layout change can synthesize a pointerleave, even
-    // with stale coordinates. Require movement outside the snapped target.
-    const checkExit = (e: PointerEvent) => {
-      if (this.waitingForExit && e.isTrusted && e.pointerType !== 'touch' && !this.onThumb(e.clientX, e.clientY)) {
-        this.waitingForExit = false;
-      }
-    };
-    window.addEventListener('pointermove', checkExit, { capture: true, signal });
     this.grip.addEventListener('pointerdown', (e) => this.drag(e, 'move'));
     this.grip.addEventListener('keydown', (e) => this.onKey(e));
     // The compact strip moves the tile with the arrows too (Enter opens its menu).
@@ -66,50 +56,15 @@ export class FloatingTile {
       if (e.isTrusted && e.detail === 0) this.minimize(); // Enter or Space
     });
 
-    // A stationary pointer after a resize mustn't immediately undo the snap.
-    this.thumb.addEventListener('pointermove', (e) => {
-      if (this.mode !== 'mini' || this.waitingForExit || this.hoverBlockTimer) return;
-      if (e.buttons || e.pointerType === 'touch' || this.hoverTimer) return;
-      this.hoverTimer = window.setTimeout(() => this.show('hover'), 100);
-    });
-    this.thumb.addEventListener('pointerleave', (e) => {
-      if (this.mode === 'mini') this.clearHover();
-      // Entering another frame sends pointermove to that document instead.
-      if (e.relatedTarget instanceof HTMLIFrameElement) checkExit(e);
-    });
+    // The thumbnail expands only on a click, and that click is its own: the
+    // page under it stays inert until the tile is back at full size.
     this.thumb.addEventListener('pointerdown', (e) => {
-      this.clearHover();
       this.draggedThumb = false;
       if (this.mode === 'mini') this.drag(e, 'thumbnail');
     });
     this.thumb.addEventListener('click', (e) => {
       if (e.isTrusted && (!this.draggedThumb || e.detail === 0)) this.show('floating');
     });
-    // The old thumbnail remains a hit target until the pointer can reach
-    // the restored window, which may be some distance from its corner.
-    dialog.addEventListener('pointerenter', () => this.clearHover());
-    dialog.addEventListener('pointerleave', () => {
-      this.clearHover();
-      if (this.mode !== 'hover') return;
-      // The host may already have been focused in another iframe, in
-      // which case there was no top-level blur on the click.
-      if (this.focused?.localName === 'iframe') this.pin();
-      else this.hoverTimer = window.setTimeout(() => this.show('mini'), 300);
-    });
-    dialog.addEventListener('pointerdown', (e) => {
-      if (e.isTrusted && this.mode === 'hover') this.pin();
-    }, true);
-    dialog.addEventListener('focusin', (e) => {
-      if (e.target !== this.thumb) this.pin();
-    });
-    // A click in a child document doesn't bubble here. Firefox still reports
-    // the previous element during blur, so check focus on the next task.
-    window.addEventListener('blur', () => {
-      if (this.mode !== 'hover') return;
-      window.setTimeout(() => {
-        if (this.focused?.localName === 'iframe') this.pin();
-      }, 0);
-    }, { signal });
     window.addEventListener('resize', () => {
       if (this.modal) return;
       this.endDrag();
@@ -153,12 +108,11 @@ export class FloatingTile {
     this.mode = mode;
     this.box = this.fit(box);
     this.corner = corner;
+    this.shrunkTo = { ...corner };
     this.render();
   }
 
   destroy() {
-    clearTimeout(this.hoverBlockTimer);
-    this.clearHover();
     this.endDrag();
     this.events.abort();
     this.motion?.cancel();
@@ -169,54 +123,19 @@ export class FloatingTile {
   }
 
   /** Straight to the thumbnail, from the sheet too (a double-click on a resize border). */
-  toThumbnail(pointer?: MouseEvent) {
-    if (this.modal) this.show('mini', pointer);
-    else this.minimize(pointer);
+  toThumbnail() {
+    if (this.modal) this.show('mini');
+    else this.minimize();
   }
 
-  minimize(pointer?: MouseEvent) {
+  minimize() {
     if (!this.modal) {
       this.nearestCorner(this.box);
-      this.show('mini', pointer);
+      this.show('mini');
     }
   }
 
-  private blockHover(pointer?: MouseEvent) {
-    // Measure after render, against the snapped hit target. :hover can be
-    // false while the tab is hidden or the browser is between layouts.
-    // A timer expiring is never evidence that the pointer left.
-    this.waitingForExit = !!pointer && this.onThumb(pointer.clientX, pointer.clientY);
-    this.hoverBlockTimer = window.setTimeout(() => {
-      this.hoverBlockTimer = undefined;
-      if (this.waitingForExit || this.gesture || !this.thumb.matches(':hover')) return;
-      this.hoverTimer = window.setTimeout(() => this.show('hover'), 100);
-    }, HOVER_BLOCK_MS);
-  }
-
-  private onThumb(x: number, y: number) {
-    const { left, right, top, bottom } = this.thumb.getBoundingClientRect();
-    return x >= left && x <= right && y >= top && y <= bottom;
-  }
-
-  private clearHover() {
-    clearTimeout(this.hoverTimer);
-    this.hoverTimer = undefined;
-  }
-
-  private pin() {
-    if (this.mode !== 'hover') return;
-    this.clearHover();
-    this.mode = 'floating';
-    this.dialog.dataset.tile = this.mode;
-    this.onChange();
-  }
-
-  private show(mode: Mode, pointer?: MouseEvent) {
-    this.clearHover();
-    clearTimeout(this.hoverBlockTimer);
-    this.hoverBlockTimer = undefined;
-    this.waitingForExit = false;
-    const shrinking = mode === 'mini' && this.mode !== 'hover';
+  private show(mode: Mode) {
     const { dialog, stage } = this;
     const from = stage.getBoundingClientRect();
     const focused = this.focused;
@@ -237,17 +156,19 @@ export class FloatingTile {
         width,
         height: Math.round(Math.min(720, dialog.clientHeight * 0.68)),
       });
+      // Straight from the sheet to the thumbnail: the corner nearest the tile.
+      if (mode === 'mini') this.nearestCorner(this.box);
     } else if (mode === 'sheet') {
       dialog.hidePopover();
       dialog.popover = null;
       this.onModal(true);
     }
-    // Out of min-preview, the tile grows from the corner it snapped to: only
-    // its size is remembered, not where it was before.
-    if (this.mode === 'mini' && (mode === 'hover' || mode === 'floating')) this.box = this.atCorner(this.box);
+    if (mode === 'mini' && this.mode !== 'mini') this.shrunkTo = { ...this.corner };
+    // Out of the thumbnail, the tile goes back where it was. Moved to another
+    // corner, it grows from there instead, at the size it had.
+    if (this.mode === 'mini' && mode === 'floating' && !this.sameCorner()) this.box = this.atCorner(this.box);
     this.mode = mode;
     this.render();
-    if (shrinking) this.blockHover(pointer);
     if (mode === 'sheet') {
       dialog.showModal();
       (this.strip ?? dialog.querySelector<HTMLButtonElement>('[data-action="minimize"]')!).focus();
@@ -277,6 +198,11 @@ export class FloatingTile {
       x: clamp(box.x, KEEP_X - box.width, clientWidth - KEEP_X),
       y: clamp(box.y, this.bar, clientHeight - KEEP_Y),
     };
+  }
+
+  private sameCorner() {
+    const { corner, shrunkTo } = this;
+    return !!shrunkTo && shrunkTo.right === corner.right && shrunkTo.bottom === corner.bottom;
   }
 
   private nearestCorner(box: Box) {
@@ -325,8 +251,8 @@ export class FloatingTile {
     const box = this.box;
     stage.style.width = box.width + 'px';
     stage.style.height = box.height + 'px';
-    if (mode === 'mini' || mode === 'hover') this.placeThumb(this.thumbnail());
-    if (mode !== 'mini') this.place(box);
+    if (mode === 'mini') this.placeThumb(this.thumbnail());
+    else this.place(box);
   }
 
   private placeThumb(box: Box) {
@@ -374,7 +300,6 @@ export class FloatingTile {
       this.show('mini');
       return;
     }
-    this.pin();
     const box = this.box;
     this.box = this.fit(event.altKey
       ? { ...box, width: box.width + dx, height: box.height + dy }
@@ -440,8 +365,8 @@ export class FloatingTile {
         this.render();
       } else if (edge === 'thumbnail' || snap) {
         this.nearestCorner(this.stage.getBoundingClientRect());
-        if (snap) this.box = start; // restore the last usable size on hover
-        this.show('mini', e);
+        if (snap) this.box = start; // the last usable size, for expanding again
+        this.show('mini');
       } else {
         this.render();
       }

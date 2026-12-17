@@ -407,7 +407,7 @@ export class PeekView {
       }
       if (action === 'minimize') {
         if (this.tile.modal) this.tile.toggle();
-        else this.tile.minimize(event.detail ? event : undefined);
+        else this.tile.minimize();
         return;
       }
       if (action === 'maximize' && !this.tile.modal) {
@@ -455,7 +455,7 @@ export class PeekView {
       });
       // Double-clicking a resize border shrinks the peek to its thumbnail.
       handle.addEventListener('dblclick', (event) => {
-        if (event.isTrusted) this.tile.toThumbnail(event);
+        if (event.isTrusted) this.tile.toThumbnail();
       });
     }
   }

@@ -200,12 +200,8 @@ try {
   await mouse(move(700, 500));
   await sleep(700);
   await mouse(move(1300, 100));
-  await sleep(600);
-  assert.equal((await bars())[0].tile, 'hover', 'hover restores the thumbnail');
-  assert(await hit(800, 300));
-  await mouse(move(600, 600));
-  await sleep(800);
-  assert.equal((await bars())[0].tile, 'mini');
+  await sleep(700);
+  assert.equal((await bars())[0].tile, 'mini', 'hovering the thumbnail leaves it small');
 
   // 5. Floating a second peek closes the first: one tile, and it is what persists.
   await peekLink('/test-page.html?second');

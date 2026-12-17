@@ -85,14 +85,16 @@ try {
   await ff.key(context, '\uE007'); // Enter on thumbnail restores
   await sleep(500);
   assert(await hit(1044, 34));
-  // The upper-right thumbnail lands under the button that shrank it.
+  // The upper-right thumbnail lands under the button that shrank it. Resting
+  // on it, or leaving and coming back, never expands it: only a click does.
   await click(1348, 34);
   await mouse(move(1348, 34), ...Array.from({ length: 15 }, (_, i) => ({ ...move(1348 + i % 2, 34), duration: 100 })));
-  assert(!(await hit(1044, 34)), 'one-pixel movement cannot undo shrink');
   await mouse(move(900, 200), move(1348, 34));
-  await sleep(550);
-  assert(await hit(1044, 34), 'leaving and returning enables hover');
-  await click(800, 34); // pin the restored tile
+  await sleep(700);
+  assert(!(await hit(1044, 34)), 'hovering the thumbnail does not expand it');
+  await click(1348, 34);
+  await sleep(500);
+  assert(await hit(1044, 34), 'a click expands the thumbnail');
   await click(80, 300);
   assert.equal(await page(() => document.activeElement.localName), 'input');
   await escape();
@@ -123,19 +125,28 @@ try {
   };
   await mini();
   await mouse(move(130, 140));
-  await sleep(600);
-  assert(await hit(480, 135), 'hover grows from the snapped corner');
-  await mouse(move(880, 580));
-  await sleep(800);
+  await sleep(700);
   await mini();
-  await mouse(move(129, 141));
-  await sleep(600);
-  await click(450, 226); // inside the live iframe
-  await mouse(move(880, 580));
-  await sleep(800);
-  assert(await hit(480, 135), 'click pins the tile');
+  // The expanding click is the thumbnail's own: neither page sees it.
+  // Events from the peek's shadow root reach the host window aimed at the
+  // peek element itself; only something else being the target is a leak.
+  const count = () => {
+    window.clicks = 0;
+    const tally = (e) => e.target.localName !== 'arc-peek-view' && window.clicks++;
+    addEventListener('pointerdown', tally, true);
+    addEventListener('click', tally, true);
+  };
+  await page(count);
+  await inside(count);
+  await click(130, 140);
+  await sleep(500);
+  assert.equal(await page(() => window.clicks), 0, 'the host page never sees the expanding click');
+  assert.equal(await inside(() => window.clicks), 0, 'the peeked page never sees the expanding click');
+  assert(await hit(790, 135), 'the tile expands back where it was');
+  assert(!(await hit(130, 140)));
 
-  await click(597, 34); // toolbar minimize
+  await drag(540, 135, 150, 135); // by the bar, into the left half, so it shrinks to the left
+  await click(603, 135); // toolbar minimize
   await sleep(500);
   assert(await hit(130, 125), 'toolbar minimize snaps from the full window centre');
   await drag(130, 125, 1270, 810);
@@ -153,7 +164,7 @@ try {
   await sleep(300);
   assert(!(await locked()));
   assert.equal((await ff.tree(context))[0].children.length, 0);
-  console.log('PASS sheet → tile → min-preview → hover → pin → sheet → close');
+  console.log('PASS sheet → tile → min-preview → click expands in place → sheet → close');
 } finally {
   await ff.close();
 }
