@@ -85,6 +85,14 @@ try {
   await ff.key(context, '\uE007'); // Enter on thumbnail restores
   await sleep(500);
   assert(await hit(1044, 34));
+  // The upper-right thumbnail lands under the button that shrank it.
+  await click(1348, 34);
+  await mouse(move(1348, 34), ...Array.from({ length: 15 }, (_, i) => ({ ...move(1348 + i % 2, 34), duration: 100 })));
+  assert(!(await hit(1044, 34)), 'one-pixel movement cannot undo shrink');
+  await mouse(move(900, 200), move(1348, 34));
+  await sleep(550);
+  assert(await hit(1044, 34), 'leaving and returning enables hover');
+  await click(800, 34); // pin the restored tile
   await click(80, 300);
   assert.equal(await page(() => document.activeElement.localName), 'input');
   await escape();

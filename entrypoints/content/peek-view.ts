@@ -370,7 +370,7 @@ export class PeekView {
       }
       if (action === 'minimize') {
         if (this.tile.modal) this.tile.toggle();
-        else this.tile.minimize();
+        else this.tile.minimize(event.detail ? event : undefined);
         return;
       }
       if (action === 'maximize' && !this.tile.modal) {
