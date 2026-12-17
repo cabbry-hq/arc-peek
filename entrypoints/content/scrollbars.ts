@@ -1,32 +1,66 @@
 import type { ContentScriptContext } from '#imports';
 
 /**
- * Thin, quiet scrollbars for the page a peek shows, like Firefox's default
- * ones (Firefox needs nothing). The page's own scrollbar design always wins:
+ * Scrollbars for the page a peek shows, drawn like Firefox's overlay ones
+ * (Firefox needs nothing): no arrow buttons, nothing drawn until the pointer
+ * is over the scroll box, a 3px rounded thumb that grows to 6px under the
+ * pointer and darkens while dragged. Sizes follow Firefox's GTK theme: a 12px
+ * bar, the thumb inset by a quarter of its width.
  *
- * - The rule has zero specificity (`:where`), so any `scrollbar-width` or
- *   `scrollbar-color` the site sets beats it.
- * - Chrome switches off a site's `::-webkit-scrollbar` styling on any element
- *   that has `scrollbar-width` or `scrollbar-color`, even from our rule. So
- *   once the page has loaded we look for that styling, and if it's there the
- *   rule goes.
+ * The page's own scrollbar design always wins:
+ *
+ * - The rules sit in a cascade layer, which loses to every unlayered rule
+ *   the page writes, whatever its specificity, and to the page's own layers
+ *   (ours is declared first, at document_start).
+ * - Chrome ignores `::-webkit-scrollbar` on any element with `scrollbar-width`
+ *   or `scrollbar-color`, so a site using the standard properties keeps them.
+ * - A site styling `::-webkit-scrollbar` itself would mix with our rules, so
+ *   once the page has loaded we look for that styling, and if it's there our
+ *   rules go.
+ *
+ * Unlike Firefox's, Chrome's styled scrollbars can't overlay the content or
+ * fade: the 12px gutter stays (thinner than Chrome's own 15px).
  */
-const CSS = `:where(*) {
-  scrollbar-width: thin;
-  scrollbar-color: rgb(128 128 128 / 0.55) transparent;
+const THUMB = 'rgb(128 128 128 / 0.55)';
+const CSS = `@property --arc-peek-hover { syntax: '*'; inherits: false; }
+@layer arc-peek-scrollbars {
+  /* Chrome redraws a styled scrollbar only when its box's own style changes,
+     and starting to match :hover isn't enough. Not inherited, so every box
+     changes as the pointer enters it, nested or not. */
+  :where(*):hover { --arc-peek-hover: 1; }
+  ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    background: transparent padding-box;
+  }
+  ::-webkit-scrollbar-thumb:vertical { border-left-width: 7.5px; min-height: 40px; }
+  ::-webkit-scrollbar-thumb:horizontal { border-top-width: 7.5px; min-width: 40px; }
+  :hover::-webkit-scrollbar-thumb { background-color: ${THUMB}; }
+  ::-webkit-scrollbar-thumb:hover { border-width: 3px; background-color: rgb(128 128 128 / 0.75); }
+  ::-webkit-scrollbar-thumb:active { border-width: 3px; background-color: rgb(128 128 128 / 0.9); }
+  @media (hover: none) {
+    ::-webkit-scrollbar-thumb { background-color: ${THUMB}; }
+  }
 }`;
 
 export function modernScrollbars(ctx: ContentScriptContext) {
   if (import.meta.env.FIREFOX) return;
   const style = document.createElement('style');
   style.textContent = CSS;
-  // At document_start, before the page's own styles: on equal footing,
-  // anything the page writes later comes after it and wins.
+  // At document_start, before the page's own styles, so our layer is the
+  // first declared and the lowest.
   (document.head ?? document.documentElement).prepend(style);
 
   const check = () => {
-    if (!ctx.isValid || !style.isConnected) return;
-    if (hasWebkitScrollbars()) style.remove();
+    const sheet = style.sheet;
+    if (!ctx.isValid || !style.isConnected || !sheet) return;
+    sheet.disabled = true; // measure the page without us
+    const theirs = hasWebkitScrollbars(sheet);
+    sheet.disabled = false;
+    if (theirs) style.remove();
   };
   if (document.readyState === 'complete') check();
   else ctx.addEventListener(window, 'load', check);
@@ -34,8 +68,8 @@ export function modernScrollbars(ctx: ContentScriptContext) {
 }
 
 /** The page styles scrollbars the old WebKit way. */
-function hasWebkitScrollbars(): boolean {
-  return styledProbeDiffers() || readableSheetsMention();
+function hasWebkitScrollbars(ours: CSSStyleSheet): boolean {
+  return styledProbeDiffers() || readableSheetsMention(ours);
 }
 
 /**
@@ -44,9 +78,7 @@ function hasWebkitScrollbars(): boolean {
  * sizes mean the page restyled them.
  */
 function styledProbeDiffers(): boolean {
-  const probeCss = 'position:fixed;top:-200px;left:0;width:100px;height:100px;overflow:scroll;visibility:hidden;'
-    // Our own rule would switch the WebKit styling off on the probe too.
-    + 'scrollbar-width:auto!important;scrollbar-color:auto!important;';
+  const probeCss = 'position:fixed;top:-200px;left:0;width:100px;height:100px;overflow:scroll;visibility:hidden;';
   const light = document.createElement('div');
   light.style.cssText = probeCss;
   const host = document.createElement('div');
@@ -63,8 +95,9 @@ function styledProbeDiffers(): boolean {
 }
 
 /** Rules aimed at particular elements (`.list::-webkit-scrollbar`) in the sheets we may read. */
-function readableSheetsMention(): boolean {
+function readableSheetsMention(ours: CSSStyleSheet): boolean {
   for (const sheet of Array.from(document.styleSheets)) {
+    if (sheet === ours) continue;
     let rules: CSSRuleList;
     try {
       rules = sheet.cssRules; // cross-origin sheets throw
