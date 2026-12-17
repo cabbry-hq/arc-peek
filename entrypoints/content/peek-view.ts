@@ -7,8 +7,8 @@ import { FloatingTile } from './floating-tile';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
-  back: 'M14.5 6.5 9 12l5.5 5.5',
-  forward: 'M9.5 6.5 15 12l-5.5 5.5',
+  back: 'M15 4.5 7.5 12l7.5 7.5',
+  forward: 'M9 4.5 16.5 12 9 19.5',
   /** Material Symbols refresh, Apache 2.0 (public/material-symbols.txt). */
   reload: 'M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-28 106-114 173t-196 67Z',
   stop: 'M6 6l12 12M18 6 6 18',
