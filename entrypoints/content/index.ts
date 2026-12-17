@@ -1,12 +1,13 @@
 import './style.css';
 import type { ContentScriptContext } from '#imports';
 import { imageFromEvent, linkFromEvent, toPeekableUrl } from '@/utils/links';
-import { DIRECT_PEEK_ATTR, sendToBackground, type FloatingPeek, type PageState, type ToContent } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, MAX_TILES, sendToBackground, type PageState, type SavedTile, type ToContent } from '@/utils/messages';
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { controlPage, watchPageHistory } from './page-history';
 import { modernScrollbars } from './scrollbars';
 import { escapeClosesPeek } from './escape-layers';
+import { TileLayout } from './floating-tile';
 import { PeekView } from './peek-view';
 import { reportPageSurface } from './theme';
 
@@ -39,10 +40,10 @@ export default defineContentScript({
     const peeks = isTop ? createPeekStack(ctx, () => settings) : null;
     if (peeks && /^https?:$/.test(location.protocol)) {
       const restore = async () => {
-        const [state] = await Promise.all([
-          sendToBackground<FloatingPeek | null>({ type: 'peek:restore' }).catch(() => null), ready,
+        const [tiles] = await Promise.all([
+          sendToBackground<SavedTile[] | null>({ type: 'peek:restore' }).catch(() => null), ready,
         ]);
-        if (state && ctx.isValid) await peeks.open(state.url, null, { instant: true, restore: state });
+        if (Array.isArray(tiles) && ctx.isValid) await peeks.restore(tiles);
       };
       if (document.documentElement) void restore();
       else ctx.addEventListener(document, 'DOMContentLoaded', restore, { once: true });
@@ -135,7 +136,7 @@ export default defineContentScript({
         // Ours, not the page's: the page behind shouldn't also close a menu.
         event.preventDefault();
         event.stopImmediatePropagation();
-        void peeks.closeTop();
+        void peeks.escape();
         escapeUpAfterClose = Date.now();
       } else if (mayBePeekWindow) {
         // The background closes this window if it is a fallback peek. Asked
@@ -146,6 +147,15 @@ export default defineContentScript({
         );
       }
     }, { capture: true });
+
+    // Focus moving into a tile's page brings the tile to the front. Only this
+    // frame sees it: the top document gets no event when focus goes from one
+    // tile's frame to another's.
+    ctx.addEventListener(window, 'focus', (event) => {
+      if (event.isTrusted && event.target === window && insidePeek) {
+        void sendToBackground({ type: 'peek:focus' }).catch(() => {});
+      }
+    });
 
     ctx.addEventListener(window, 'keyup', (event) => {
       if (event.key !== 'Escape' || Date.now() - escapeUpAfterClose > 1000) return;
@@ -177,11 +187,14 @@ export default defineContentScript({
           // Only Esc sends this. The peek is gone before the key comes back up,
           // so that keyup lands on the page: swallow it, in case the page acts
           // on Escape's keyup.
-          void peeks?.closeTop();
+          void peeks?.escape(message.peekId);
           escapeUpAfterClose = Date.now();
           break;
         case 'peek:blocked':
           void peeks?.handleBlocked(message.peekId, message.url);
+          break;
+        case 'peek:front':
+          peeks?.find(message.peekId)?.bringToFront();
           break;
         case 'peek:dismiss':
           void peeks?.find(message.peekId)?.close();
@@ -275,12 +288,15 @@ function originElement(event: Event): Element | null {
 }
 
 /**
- * Peeks live in the top frame: at most one floating tile, and one modal sheet
- * over it. While a sheet is open no other peek opens.
+ * Peeks live in the top frame: up to MAX_TILES floating tiles, and one modal
+ * sheet over them. While a sheet is open no other peek opens.
  */
 function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings | null) {
-  /** Oldest first: the last one is on top. */
+  /** Back to front, as they stack on screen: the last one is on top. */
   const stack: PeekView[] = [];
+  const layout = new TileLayout();
+  /** Bumped by each restore, so one cut short by pagehide doesn't carry on. */
+  let restoring = 0;
   /** The peeks showing as a modal sheet (or about to), not as a tile. */
   const sheets = new Set<PeekView>();
   let leaving = false;
@@ -298,12 +314,30 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     if (modal) sheets.add(view);
     else {
       sheets.delete(view);
-      // One tile at a time: a sheet that floats replaces the older tile, and
-      // the saved tile (peek:save) follows it.
-      for (const other of [...stack]) if (other !== view && !sheets.has(other)) void other.close();
+      // A sheet that floats joins the other tiles. Past MAX_TILES, the one
+      // used least recently (the furthest back) closes, and its saved state
+      // with it.
+      const tiles = stack.filter((other) => !sheets.has(other));
+      for (const old of tiles.slice(0, -MAX_TILES)) void old.close();
     }
     syncScrollLock();
   };
+
+  /**
+   * Moves a tile to the top of the stack; false if it was there already, or
+   * if a sheet is open: the tiles stay behind it (and a sheet closing can
+   * hand focus back to a tile, which is not the user reaching for it).
+   */
+  const toFront = (view: PeekView) => {
+    const index = stack.indexOf(view);
+    if (sheets.size > 0 || index === -1 || index === stack.length - 1) return false;
+    stack.splice(index, 1);
+    stack.push(view);
+    return true;
+  };
+
+  /** The peek Escape on the host side is for: the sheet, or the tile that has focus. */
+  const escapeTarget = () => stack.findLast((view) => view.handlesEscape);
 
   const onClosed = (view: PeekView) => {
     const index = stack.indexOf(view);
@@ -324,6 +358,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   ctx.addEventListener(window, 'pagehide', (event) => {
     if (!event.isTrusted) return;
     leaving = true;
+    restoring++;
     closeAll();
   });
   ctx.addEventListener(window, 'pageshow', () => { leaving = false; });
@@ -368,19 +403,20 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       // peek across this new entry would rewind this one too.
       if (view?.updatePage(state)) for (const other of stack) if (other !== view) other.hostEntryChanged();
     },
-    handlesEscape: () => stack.at(-1)?.handlesEscape,
+    handlesEscape: () => !!escapeTarget(),
 
-    async open(url: string, originRect: DOMRect | null, options: { instant?: boolean; restore?: FloatingPeek } = {}) {
+    async open(url: string, originRect: DOMRect | null, options: { instant?: boolean; restore?: SavedTile } = {}) {
       const { instant, restore } = options;
       const settings = getSettings();
-      // A new peek opens over a floating tile, never over a sheet: that also
-      // covers the context menu and the shortcut used inside a sheet, which
-      // reach the top frame through the background. A saved tile is only
-      // restored into an empty page.
-      if (leaving || !settings || sheets.size > 0 || (restore && stack.length > 0)) return;
+      // A new peek opens over the floating tiles, never over a sheet: that
+      // also covers the context menu and the shortcut used inside a sheet,
+      // which reach the top frame through the background.
+      if (leaving || !settings || sheets.size > 0) return;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
       const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
-      const view = new PeekView({ ctx, url, originRect, instant, restore, settings, onModal, onClosed, onRefused });
+      const view = new PeekView({
+        ctx, url, originRect, instant, restore, settings, layout, onModal, onClosed, onRefused, toFront,
+      });
       stack.push(view); // before mounting, so a quick second trigger is ignored
       // The tile below stays as it is: live, inert while the sheet is modal.
       if (!restore) onModal(view, true);
@@ -393,8 +429,24 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       }
     },
 
-    closeTop() {
-      return stack.at(-1)?.escape();
+    /** The tab's saved tiles, back to front. Only into an empty page. */
+    async restore(tiles: SavedTile[]) {
+      if (stack.length > 0) return;
+      const run = ++restoring;
+      // One after another, so they enter the top layer in their saved order.
+      for (const tile of tiles) {
+        if (run !== restoring || leaving) return;
+        await stackApi.open(tile.url, null, { instant: true, restore: tile });
+      }
+    },
+
+    /**
+     * Escape: in the page of peek `peekId` when the background names one (and
+     * only that peek, even if it has just closed), otherwise on the host side.
+     */
+    escape(peekId?: string) {
+      const view = peekId ? stackApi.find(peekId) : escapeTarget() ?? stack.at(-1);
+      return view?.escape();
     },
 
     /** `url` is the page that failed, which may differ from the link that was peeked. */

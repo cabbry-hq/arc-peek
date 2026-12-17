@@ -16,6 +16,8 @@ export interface TileState {
   mode: 'floating' | 'mini';
   box: Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>;
   corner: { right: boolean; bottom: boolean };
+  /** A thumbnail's place in its corner's stack (see TileLayout): lower sits nearer the corner. */
+  arrival?: number;
 }
 
 export interface FloatingPeek extends TileState {
@@ -23,20 +25,35 @@ export interface FloatingPeek extends TileState {
   history: { urls: string[]; index: number };
 }
 
+/** A tile saved for the tab's next document; `peekId` is the peek that last showed it. */
+export interface SavedTile extends FloatingPeek {
+  peekId: string;
+}
+
+/**
+ * Most floating tiles one tab keeps open: each holds a live page and a header
+ * rule. Floating one more closes the tile used least recently.
+ */
+export const MAX_TILES = 4;
+
 /** Messages sent from content scripts and extension pages to the background. */
 export type ToBackground =
+  /** The tab's saved tiles, back to front. */
   | { type: 'peek:restore' }
-  | { type: 'peek:save'; peekId: string; state: FloatingPeek | null }
+  /** `front`: the tile was brought to the front, so it restores on top. */
+  | { type: 'peek:save'; peekId: string; state: FloatingPeek | null; front?: boolean }
   | { type: 'peek:page'; state: PageState }
+  /** From a page in a peek: it took focus, so its tile comes to the front. */
+  | { type: 'peek:focus' }
   /** From the page a peek shows: run the page-world half of keeping it out of the tab's history. */
   | { type: 'peek:page-world' }
   | { type: 'peek:control'; peekId: string; action: PageAction }
   /**
    * Peek `peekId` is about to load `url`: let frames in this tab ignore
-   * anti-framing headers. Resolves false if that failed. `restore`: it is the
-   * tab's saved floating tile, reopened, and takes over its snapshot.
+   * anti-framing headers. Resolves false if that failed. `restore`: the id
+   * of the saved tile it reopens (see SavedTile), whose snapshot it takes over.
    */
-  | { type: 'peek:prepare'; peekId: string; url: string; restore?: boolean }
+  | { type: 'peek:prepare'; peekId: string; url: string; restore?: string }
   /** Peek `peekId` has closed. */
   | { type: 'peek:release'; peekId: string }
   /** A link was triggered in a sub-frame; open it from the tab's top frame. */
@@ -74,7 +91,10 @@ export type ToContent =
   | { type: 'peek:loading'; peekId: string; loading: boolean }
   | { type: 'peek:control'; action: PageAction }
   | { type: 'peek:open'; url: string; instant?: boolean }
-  | { type: 'peek:close-top' }
+  /** Escape inside the page of peek `peekId` (or, without one, the top peek). */
+  | { type: 'peek:close-top'; peekId?: string }
+  /** Focus moved into the page of peek `peekId`. */
+  | { type: 'peek:front'; peekId: string }
   | { type: 'peek:blocked'; peekId: string; url: string }
   | { type: 'peek:hovered' }
   /** The peek's page was handled elsewhere (a download, a mailto: link): close it quietly. */
