@@ -129,7 +129,8 @@ dialog.resizing {
   user-select: none;
 }
 
-/* Resize handles: invisible strips over the frame, reaching 3px into the panel. */
+/* Resize handles: invisible strips over the frame and just past it, ending
+   at the page's edge so they never cover its scrollbars. */
 .handle {
   position: absolute;
   z-index: 1;
@@ -143,31 +144,31 @@ dialog.resizing {
   cursor: ew-resize;
 }
 .handle-left {
-  left: calc(-1 * var(--frame) - 1px);
+  left: calc(-1 * var(--frame) - 4px);
 }
 .handle-right {
-  right: calc(-1 * var(--frame) - 1px);
+  right: calc(-1 * var(--frame) - 4px);
 }
 .handle-bottom {
   left: var(--radius);
   right: var(--radius);
-  bottom: calc(-1 * var(--frame) - 1px);
+  bottom: calc(-1 * var(--frame) - 4px);
   height: calc(var(--frame) + 4px);
   cursor: ns-resize;
 }
 .handle-corner,
 .handle-bottom-left {
-  /* Mostly outside the panel, clear of the page's own scrollbar. */
-  bottom: -10px;
+  /* 2px into the panel's box, where its rounded corner already hides the page. */
+  bottom: -14px;
   width: 16px;
   height: 16px;
 }
 .handle-corner {
-  right: -10px;
+  right: -14px;
   cursor: nwse-resize;
 }
 .handle-bottom-left {
-  left: -10px;
+  left: -14px;
   cursor: nesw-resize;
 }
 
