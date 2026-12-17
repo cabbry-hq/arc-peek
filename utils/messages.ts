@@ -44,6 +44,8 @@ export type ToBackground =
   | { type: 'peek:frame-blank' }
   /** Open the URL in a small popup window instead of an in-page peek. */
   | { type: 'peek:open-window'; url: string }
+  /** From the peek's menu: open the settings page (content scripts can't). */
+  | { type: 'peek:options' }
   /**
    * Escape in a top frame with no peek open: if this is a fallback peek
    * window, close it. Resolves false when it isn't one.

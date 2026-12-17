@@ -392,7 +392,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
     },
 
     closeTop() {
-      return stack.at(-1)?.close();
+      return stack.at(-1)?.escape();
     },
 
     /** `url` is the page that failed, which may differ from the link that was peeked. */

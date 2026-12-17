@@ -64,7 +64,7 @@ try {
   await sleep(350);
   assert.equal(await inside(() => location.search), '?two');
   const beforeReload = await inside(() => performance.timeOrigin);
-  await click(980, 45);
+  await click(464, 45); // Reload, at the address pill's left end
   await sleep(800);
   const sheetReload = await inside(() => performance.timeOrigin);
   assert.notEqual(sheetReload, beforeReload);

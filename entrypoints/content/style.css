@@ -316,12 +316,17 @@ button.icon:enabled:active {
   padding-left: 10px;
   outline: 2px solid #3d9bff;
 }
-/* Concentric with the pill: r11 at a 2px inset inside r13. */
+/* Concentric with the pill: r11 at a 2px inset inside r13. Reload at the
+   left end, the menu at the right. */
 .address button {
   position: absolute;
   right: 2px;
   width: 22px;
   height: 22px;
+}
+.address .reload {
+  right: auto;
+  left: 2px;
 }
 .address button::before {
   inset: -5px -2px;
@@ -331,8 +336,17 @@ button.icon:enabled:active {
   height: 18px;
   stroke-width: 2;
 }
-/* Once a centred address can't fit beside the three window controls,
-   keep reload with the navigation arrows and free the middle for dragging. */
+.address .more svg {
+  fill: currentColor;
+  stroke: none;
+}
+.more[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--button-fg);
+}
+/* Once a centred address can't fit beside the three window controls, keep
+   reload with the navigation arrows, put the menu with the window controls
+   and free the middle for dragging. */
 @container (width < 380px) {
   .address {
     display: contents;
@@ -343,8 +357,15 @@ button.icon:enabled:active {
   .address button {
     position: relative;
     right: auto;
+    left: auto;
     width: 28px;
     height: 28px;
+  }
+  .address .more {
+    margin-left: auto;
+  }
+  .actions [data-action='minimize'] {
+    margin-left: 0;
   }
 }
 button:focus-visible {
@@ -491,9 +512,163 @@ dialog.peek[data-tile]::backdrop {
   touch-action: none;
   cursor: pointer;
 }
+/* The compact title bar: a thin strip that holds only the menu's dots. The
+   whole strip is the control (and, in a tile, the handle to drag). */
+dialog.peek[data-compact] {
+  --bar: 14px;
+}
+.dots {
+  display: none;
+}
+dialog.peek[data-compact] .actions > :not(.dots) {
+  display: none;
+}
+dialog.peek[data-compact] .actions .dots {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: color-mix(in srgb, var(--button-fg) 35%, transparent);
+  cursor: pointer;
+  touch-action: none;
+  transition: color 160ms ease;
+}
+.dots svg {
+  width: 18px;
+  height: 6px;
+  fill: currentColor;
+}
+@media (hover: hover) {
+  dialog.peek[data-compact] .actions .dots:hover {
+    color: color-mix(in srgb, var(--button-fg) 85%, transparent);
+    transition-duration: 60ms;
+  }
+}
+dialog.peek[data-compact] .actions .dots[aria-expanded='true'] {
+  color: color-mix(in srgb, var(--button-fg) 85%, transparent);
+}
+dialog.peek[data-compact][data-tile] .actions .dots {
+  cursor: grab;
+}
+dialog.peek[data-compact][data-tile].resizing .actions .dots {
+  cursor: grabbing;
+}
+.dots:focus-visible {
+  outline-offset: -2px;
+}
+/* Only while the bar changes height: the bar, its bezel and the page slide
+   to their new place, and the frame keeps its document. */
+dialog.peek[data-bar-moving] .stage,
+dialog.peek[data-bar-moving] .stage::before,
+dialog.peek[data-bar-moving] .actions {
+  transition: top 200ms cubic-bezier(0.23, 1, 0.32, 1), height 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+dialog.peek[data-bar-moving] .actions {
+  overflow: hidden;
+}
+
+/* The peek's menu, after shadcn's DropdownMenu. */
+dialog.peek {
+  --menu-edge: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  --menu-shadow: light-dark(rgb(17 17 26 / 0.16), rgb(0 0 0 / 0.5));
+}
+.menu {
+  position: absolute;
+  z-index: 10;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  min-width: 200px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 1px solid var(--menu-edge);
+  border-radius: 10px;
+  background: var(--button-bg);
+  color: var(--button-fg);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 10px 30px -6px var(--menu-shadow),
+    0 4px 10px -4px var(--menu-shadow);
+  font: 13px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  outline: none;
+  user-select: none;
+}
+.menu[hidden] {
+  display: none;
+}
+.menu .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+  outline: none;
+}
+.menu-item svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: color-mix(in srgb, var(--button-fg) 72%, transparent);
+}
+.menu-item svg.fill {
+  fill: currentColor;
+  stroke: none;
+}
+.menu-label {
+  flex: 1;
+}
+.menu-item kbd {
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--button-fg) 50%, transparent);
+}
+.menu .menu-item:focus {
+  background: var(--hover);
+  outline: none;
+}
+.menu-item:focus svg {
+  color: var(--button-fg);
+}
+.menu-item:disabled {
+  opacity: 0.45;
+}
+.menu-item.done svg {
+  color: light-dark(#188038, #81c995);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--menu-edge);
+}
+
 @media (prefers-reduced-motion: reduce) {
   button.icon,
-  .reload g {
+  .reload g,
+  dialog.peek[data-compact] .actions .dots {
     transition: none;
   }
   .loading::after {

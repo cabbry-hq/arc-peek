@@ -143,7 +143,7 @@ try {
   await sleep(400);
   assert.equal(await run(sheet, () => location.search), '?s2');
   const sheetDocument = await run(sheet, () => performance.timeOrigin);
-  await click(980, 45); // sheet Reload
+  await click(464, 45); // sheet Reload, at the address pill's left end
   await sleep(800);
   assert.notEqual(await run(sheet, () => performance.timeOrigin), sheetDocument);
   assert.equal(await run(tile, () => performance.timeOrigin), tileDocument, "the sheet's Reload leaves the tile alone");
@@ -167,7 +167,7 @@ try {
   await sleep(600);
   assert.equal(await run(tile, () => location.search), '?t2');
   assert.deepEqual(await addresses(), [`${OTHER}?t2`]);
-  await click(1200, 34); // tile Reload, in the address pill
+  await click(887, 34); // tile Reload, at the address pill's left end
   let sawLoading = false;
   for (let i = 0; i < 60 && !sawLoading; i++) sawLoading = (await bars())[0].loading;
   assert(sawLoading, 'the loading bar runs for the tile');
@@ -186,7 +186,13 @@ try {
   assert(await hit(790, 135));
   const width = await run(tile, () => innerWidth);
   await drag(1171, 765, 1071, 685); // resize
-  assert.equal(await run(tile, () => innerWidth), width - 100, 'resize reflows the live page');
+  // A cross-site frame gets its new size asynchronously.
+  let resized = width;
+  for (let i = 0; i < 20 && resized === width; i++) {
+    await sleep(50);
+    resized = await run(tile, () => innerWidth);
+  }
+  assert.equal(resized, width - 100, 'resize reflows the live page');
   await click(994, 135); // shrink to the thumbnail
   await sleep(500);
   assert.equal((await bars())[0].tile, 'mini');
