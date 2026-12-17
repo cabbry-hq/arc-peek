@@ -1,6 +1,10 @@
 import type { FloatingPeek, PageAction, PageState } from '@/utils/messages';
 
-/** `crossed`: the host added an entry since, so `key` is no safe shortcut any more. */
+/**
+ * `crossed`: another history (the host page's, or another peek's) added an
+ * entry while this one showed. A native step back from here would undo that
+ * entry instead of this page's own.
+ */
 type Entry = { url: string; key?: string; crossed?: boolean };
 type Direction = 'back' | 'forward';
 
@@ -26,12 +30,15 @@ export class PeekHistory {
   }
 
   // A native traversal across a host pushState can rewind both documents,
-  // and so can one across an entry another peek's page added. Keep the URLs,
-  // but never traverse to a key from before that boundary.
+  // and so can one across an entry another peek's page added. Steps this page
+  // adds afterwards (a same-URL modal) are its own and stay native; the step
+  // back across the boundary becomes a replacement. A step still pending
+  // lands after the boundary too.
   hostEntryChanged() {
-    // The key still names the entry (a same-URL pushState after it is a new
-    // step); it just can't be traversed to.
-    for (const entry of this.entries) entry.crossed = true;
+    for (const at of [this.index, this.replacing]) {
+      const entry = at === undefined ? undefined : this.entries[at];
+      if (entry) entry.crossed = true;
+    }
   }
 
   /** True when the page added an entry to the tab's history. */
@@ -41,6 +48,7 @@ export class PeekHistory {
     // Record it once we have the key, so reloads and pageshow are idempotent.
     if (!history) return false;
     let added = false;
+    let fresh = false;
     const { key } = history;
     const current = this.entries[this.index];
     if (history.push) {
@@ -59,6 +67,7 @@ export class PeekHistory {
       if (key) for (const entry of this.entries) if (entry.key === key) entry.key = undefined;
       this.index++;
       this.entries.length = this.index;
+      fresh = true;
     } else if (this.replacing !== undefined) {
       // location.replace can reuse the outgoing key. It now belongs to the
       // destination, including when the server redirected the request.
@@ -72,11 +81,11 @@ export class PeekHistory {
       // A new entry (even pushState to the same URL) discards Forward.
       this.index++;
       this.entries.length = this.index;
-      added = true;
+      added = fresh = true;
     }
-    // The same entry reported again keeps its mark (see hostEntryChanged).
-    const kept = this.entries[this.index];
-    this.entries[this.index] = { url, key, ...(kept?.crossed && key && kept.key === key && { crossed: true }) };
+    // An entry updated in place keeps its mark (see hostEntryChanged).
+    const kept = fresh ? undefined : this.entries[this.index];
+    this.entries[this.index] = { url, key, ...(kept?.crossed && { crossed: true }) };
     return added;
   }
 
@@ -110,9 +119,12 @@ export class PeekHistory {
     if (!this.canGo(direction)) return;
     const delta = typeof direction === 'number' ? direction : direction === 'back' ? -1 : 1;
     const target = this.index + delta;
-    const { key, url, crossed } = this.entries[target]!;
+    const { key, url } = this.entries[target]!;
     const adjacent = delta === -1 ? this.page?.back : delta === 1 ? this.page?.forward : undefined;
-    if (key && !crossed && key === adjacent) return { type: 'traverse', key };
+    const crossing = delta < 0 && this.entries[this.index]?.crossed;
+    // By delta, not key: a key names the entry's first step in the tab's
+    // history, from before any host entry that came after it.
+    if (key && !crossing && key === adjacent) return { type: 'traverse', key, delta };
     this.replacing = target;
     this.pushing = false;
     return { type: 'replace', url };

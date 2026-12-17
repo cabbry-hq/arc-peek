@@ -339,7 +339,9 @@ export class PeekView {
     if (!target) return false;
     target.hash = '';
     const outer = this.frame?.contentWindow;
-    const live = [outer, outer?.frames[0]].map((win) => {
+    // A wrapped peek's site is the peek page's one frame; a direct peek's
+    // frame is the site, and its frames are the site's own.
+    const live = [outer, this.direct ? undefined : outer?.frames[0]].map((win) => {
       try {
         return win?.location.href; // throws across origins
       } catch {

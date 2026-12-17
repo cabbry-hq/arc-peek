@@ -1,7 +1,7 @@
 import type { Settings } from './settings';
 
 export type PageAction = { type: 'reload' } | { type: 'stop' }
-  | { type: 'traverse'; key: string } | { type: 'replace'; url: string };
+  | { type: 'traverse'; key: string; delta: number } | { type: 'replace'; url: string };
 export interface PageState {
   url: string;
   /** Present once the page's content script can handle commands. */

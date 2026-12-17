@@ -489,12 +489,18 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
         return;
       }
       const own = stack.filter((view) => !sheets.has(view));
-      const missing = tiles.filter((tile) => !restored.has(tile.peekId));
+      // A tile floated before the page was ready is saved already, and open.
+      const missing = tiles.filter((tile) => !restored.has(tile.peekId) && !stack.some((view) => view.id === tile.peekId));
       const room = Math.max(0, MAX_TILES - own.length);
       const run = ++restoring;
       // One after another, so they enter the top layer in their saved order.
       for (const tile of missing.slice(Math.max(0, missing.length - room))) {
-        if (run !== restoring || leaving || sheets.size > 0) return;
+        if (run !== restoring || leaving) return;
+        // A sheet opened meanwhile: the rest come back once it's gone.
+        if (sheets.size > 0) {
+          pendingRestore = tiles;
+          return;
+        }
         restored.add(tile.peekId);
         await stackApi.open(tile.url, null, { instant: true, restore: tile });
       }

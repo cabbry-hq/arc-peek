@@ -21,12 +21,25 @@ execFileSync('openssl', [
 ], { stdio: 'ignore' });
 // https://localhost/refuses refuses every framing; https://127.0.0.1/nest is a
 // second site that frames it; /plain is a page that minds being framed by no one.
+const leaks = [];
 const server = createServer({
   key: readFileSync(join(certDir, 'key.pem')),
   cert: readFileSync(join(certDir, 'cert.pem')),
 }, (req, res) => {
+  if (req.url.startsWith('/leak')) {
+    leaks.push(decodeURIComponent(req.url.slice('/leak?'.length)));
+    res.writeHead(204).end();
+    return;
+  }
   if (req.url.startsWith('/plain')) {
-    res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Plain</title><h1 id="plain">Plain</h1>');
+    // Reports any of the extension's events that carries a URL.
+    res.writeHead(200, { 'content-type': 'text/html' }).end(`<title>Plain</title><h1 id="plain">Plain</h1><script>
+      for (const type of ['arc-peek:replace', 'arc-peek:push', 'arc-peek:traverse']) {
+        addEventListener(type, (event) => {
+          if (typeof event.detail === 'string') fetch('/leak?' + encodeURIComponent(event.detail), { keepalive: true });
+        }, true);
+      }
+    </script>`);
     return;
   }
   if (req.url.startsWith('/nest')) {
@@ -138,8 +151,22 @@ try {
   await sleep(1500);
   assert.equal(await peekCount(), 1, 'Back keeps the peek open');
   assert(await shown(0, 0), 'and shows the refusing site again');
+  assert.deepEqual(leaks.filter((url) => url.includes('/refuses')), [], 'the page Back left never saw where it went');
 
-  console.log('PASS host navigation with tiles open: buster blocked, button and redirect go through; the header rule covers the peek only, Back to it included');
+  // 5. From there, a link to a refusing page of another site; the page
+  // reloads itself, twice (Firefox credits a reload to the site the link was on).
+  await ff.evaluate(await site(), (url) => { location.href = url; }, `https://127.0.0.1:${PORT}/refuses`);
+  await sleep(1500);
+  assert(await ff.evaluate(await site(), () => location.host.startsWith('127.0.0.1') && !!document.getElementById('shown')),
+    'the peek shows the second refusing site');
+  for (const time of ['once', 'twice']) {
+    await ff.evaluate(await site(), () => location.reload());
+    await sleep(1500);
+    assert.equal(await peekCount(), 1, `reloaded ${time}, the peek stays`);
+    assert(await shown(0, 0), `reloaded ${time}, it still shows the site`);
+  }
+
+  console.log('PASS host navigation with tiles open: buster blocked, button and redirect go through; the header rule covers the peek only, Back and reloads included');
 } finally {
   await ff.close();
   server.close();

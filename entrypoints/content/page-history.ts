@@ -117,11 +117,17 @@ export function controlPage(action: PageAction) {
   }
   if (action.type === 'replace') {
     // Only ever a page the peek showed before: never javascript: or the like.
-    if (!/^https?:/i.test(action.url)) return;
-    // From the page's world, like any navigation the page starts: Firefox
-    // credits one the content script starts to no site, and the header rule
-    // (which covers only the sites the peek shows) would miss it.
-    replace(action.url);
+    // The background runs it in the page's world first (see peek:control);
+    // this is the fallback, which Firefox credits to no site.
+    if (/^https?:/i.test(action.url)) location.replace(action.url);
+    return;
+  }
+  // The adjacent entry, if it is still the one meant: one step through the
+  // tab's history undoes exactly this page's last step. (This world's
+  // history is the browser's own, not the one the page patched.)
+  const current = navigation?.currentEntry;
+  if (current && navigation?.entries()[current.index + action.delta]?.key === action.key) {
+    history.go(action.delta);
     return;
   }
   // A stale key fails safely if the page changed while the command was in flight.

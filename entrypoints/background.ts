@@ -414,6 +414,21 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         if (!frameId || frameId < 0) return false;
         // Both directions must agree: the frame still shows this peek's page.
         if ((await pageOwner(tabId, frameId)) !== message.peekId) return false;
+        // Back or Forward to a page the peek showed before, from the page's
+        // own world: Firefox credits a navigation the content script starts
+        // to no site, and the header rule would miss it. The URL goes in as
+        // an argument, never through the page's DOM, where the page could
+        // read where the peek has been.
+        if (message.action.type === 'replace') {
+          const replaced = await browser.scripting.executeScript({
+            target: { tabId, frameIds: [frameId] },
+            world: 'MAIN',
+            injectImmediately: true,
+            func: (url: string) => location.replace(url),
+            args: [message.action.url],
+          }).then(() => true, () => false);
+          if (replaced) return true;
+        }
         // Never broadcast or fall back to the top frame.
         return browser.tabs.sendMessage(tabId, {
           type: 'peek:control', action: message.action,
@@ -617,24 +632,34 @@ async function allowFramingInTab(tabId: number, peekId: string, url: string) {
 /**
  * The header rule of peek `peekId` covers frames that the peek page loads,
  * and those a page from `hostname` (and its subdomains) loads: the page the
- * peek shows now, whose clicked links are navigations it starts. Frames
- * other sites in the tab start (the host page's own, or a frame of a second
- * site it nests) keep their protection, and so do a site's once the peek has
- * moved on from it.
+ * peek shows now, whose clicked links are navigations it starts. Also the
+ * site shown before it: Firefox credits a reload to the site that started the
+ * load, the one a link came from. Frames other sites in the tab start (the
+ * host page's own, or a frame of a second site it nests) keep their
+ * protection, and so do a site's once the peek is two sites on from it.
  */
 async function allowInitiator(tabId: number, peekId: string, hostname: string) {
   const id = (await openPeeks(tabId))[peekId];
   if (id == null) return;
-  const initiatorDomains = [...new Set([EXTENSION_HOST, hostname])];
   await inTab(RULES_QUEUE, async () => {
     const rule = (await browser.declarativeNetRequest.getSessionRules()).find((each) => each.id === id);
     const domains = rule?.condition.initiatorDomains;
-    if (!rule || !domains || domains.join() === initiatorDomains.join()) return;
+    // Last in the list: the site shown now. Unchanged on a reload or a page
+    // of the same site, so the one before stays.
+    const shown = domains?.at(-1);
+    if (!rule || !domains || shown === hostname) return;
+    const before = shown && shown !== EXTENSION_HOST ? [shown] : [];
+    const initiatorDomains = [...new Set([EXTENSION_HOST, ...before, hostname])];
     await browser.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [id],
       addRules: [{ ...rule, condition: { ...rule.condition, initiatorDomains } }],
     });
   }).catch((error) => console.error('[Arc Peek] could not point the header rule at the page', error));
+  // Service workers (Chromium) follow the site shown now.
+  if ((await storage.getItem<string>(hostKey(tabId, peekId))) !== hostname) {
+    await storage.setItem(hostKey(tabId, peekId), hostname);
+    await updateWorkerRules();
+  }
 }
 
 /**

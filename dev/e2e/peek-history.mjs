@@ -11,9 +11,9 @@ assert.equal(update(a, 'first'), true, 'a new entry, which other peeks must not 
 assert.equal(update(a, 'first'), false); // pageshow or reload
 assert(!history.canGo('back'));
 update(a, 'second', { back: 'first' }); // pushState to the same URL
-assert.deepEqual(history.go('back'), { type: 'traverse', key: 'first' });
+assert.deepEqual(history.go('back'), { type: 'traverse', key: 'first', delta: -1 });
 update(a, 'first', { forward: 'second' });
-assert.deepEqual(history.go('forward'), { type: 'traverse', key: 'second' });
+assert.deepEqual(history.go('forward'), { type: 'traverse', key: 'second', delta: 1 });
 update(a, 'second', { back: 'first' });
 update(b, 'other');
 assert.deepEqual(history.go('back'), { type: 'replace', url: a });
@@ -96,13 +96,27 @@ go(b, { push: true }); // still on b: the Back to a got a 204
 go(c, { replace: true });
 assert.deepEqual(quick.snapshot(), { urls: [a, b, c], index: 2 }, 'a push supersedes a pending Back');
 
-// After the host adds an entry, a same-URL pushState is still a new step;
-// only the traversal across the host's entry is off.
+// After the host adds an entry, a same-URL pushState (a modal) is this page's
+// own step, and Back closes it natively; only the step back across the
+// host's entry is a replacement.
 const modal = new PeekHistory();
-modal.update({ url: a, history: { key: 'page' } });
+modal.update({ url: a, history: { key: 'first' } });
+modal.update({ url: a, history: { key: 'page', back: 'first' } });
 modal.hostEntryChanged();
-modal.update({ url: a, history: { key: 'page' } }); // reported again: still crossed
+modal.update({ url: a, history: { key: 'page', back: 'first' } }); // reported again: still crossed
 assert.equal(modal.update({ url: a, history: { key: 'modal', back: 'page' } }), true, 'the modal is a new step');
-assert.deepEqual(modal.snapshot(), { urls: [a, a], index: 1 });
+assert.deepEqual(modal.snapshot(), { urls: [a, a, a], index: 2 });
+assert.deepEqual(modal.go('back'), { type: 'traverse', key: 'page', delta: -1 }, 'the modal closes natively');
+modal.update({ url: a, history: { key: 'page', back: 'first', forward: 'modal' } });
 assert.deepEqual(modal.go('back'), { type: 'replace', url: a }, 'reloaded, never traversed across the host');
+// A step pending when the host adds its entry lands past that entry too.
+const pending = new PeekHistory();
+const z = 'https://a.test/z';
+pending.update({ url: z, history: { key: 'z' } });
+pending.update({ url: a, history: { key: 'a', back: 'z' } });
+pending.update({ url: b, history: { key: 'b' } });
+assert.deepEqual(pending.go('back'), { type: 'replace', url: a });
+pending.hostEntryChanged();
+pending.update({ url: a, history: { key: 'a2', back: 'z' } });
+assert.deepEqual(pending.go('back'), { type: 'replace', url: z }, 'the landed step is past the host’s entry');
 console.log('PASS native history, cross-site traversal, branching and host isolation; converted pushes; failed steps');
