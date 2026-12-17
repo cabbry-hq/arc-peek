@@ -3,8 +3,7 @@ import type { ContentScriptContext } from '#imports';
 /**
  * Scrollbars for the page a peek shows, behaving like Firefox's overlay ones
  * (Firefox needs nothing): no arrow buttons, nothing drawn until the pointer
- * is over the scroll box (fading in and out), a faint track while the pointer
- * is on the strip,
+ * is over the scroll box, a faint track while the pointer is on the strip,
  * a thin rounded thumb that grows under the pointer and darkens while dragged.
  * A 12px strip like Firefox's GTK theme; a 4px thumb at rest, 8px on hover,
  * centred with equal insets so both ends stay fully round.
@@ -16,37 +15,28 @@ import type { ContentScriptContext } from '#imports';
  *   (ours is declared first, at document_start).
  * - Chrome ignores `::-webkit-scrollbar` on any element with `scrollbar-width`
  *   or `scrollbar-color`, so a site using the standard properties keeps them.
- * - A site styling `::-webkit-scrollbar` itself would mix with our rules, so
- *   once the page has loaded we look for that styling, and if it's there our
- *   rules go.
+ * - A site styling `::-webkit-scrollbar` itself would mix with our rules. Once
+ *   the page has loaded (and when it adds stylesheets later) we look for that
+ *   styling: on the elements it targets our layer undoes itself, and a design
+ *   for every scrollbar (or one we can't pin down) makes our rules go.
  *
  * Unlike Firefox's, Chrome's styled scrollbars can't overlay the content: the
- * 12px gutter stays (thinner than Chrome's own 15px). Only the fade can be
- * animated; the thumb's growth is instant. Neutral grey
+ * 12px gutter stays (thinner than Chrome's own 15px). Nor can they animate:
+ * a fade through a transitioned custom property on every element worked but
+ * doubled the cost of restyling a large page, so changes are instant. Neutral grey
  * with alpha reads on light and dark sites alike, whether or not they declare
  * a color-scheme.
  */
-const SHOWN = '--arc-peek-shown';
-const CSS = `@property ${SHOWN} { syntax: '<number>'; inherits: true; initial-value: 0; }
+const THUMB = 'rgb(127 127 127 / 0.6)';
+const CSS = `@property --arc-peek-hover { syntax: '*'; inherits: false; }
 @layer arc-peek-scrollbars {
-  /* Each box says whether the pointer is over it, and its scrollbar fades
-     with it. Chrome can't transition scrollbar parts, but it redraws them
-     whenever their box's own style changes, which a transition does every
-     frame. Inherited so the scrollbar can read it; set on every element, so a
-     box never shows because its parent is hovered, and a change restyles
-     only the box's children. */
-  :where(*) {
-    ${SHOWN}: 0;
-    /* A transition takes the timing of the state it heads to: it leaves gently. */
-    transition: ${SHOWN} 250ms cubic-bezier(0.23, 1, 0.32, 1);
-  }
+  /* Chrome redraws a styled scrollbar only when its box's own style changes,
+     and starting to match :hover isn't enough. Not inherited, so every box
+     changes as the pointer enters it, nested or not, and nothing else does. */
+  :where(*):hover { --arc-peek-hover: 1; }
   /* The page's own scrollbar takes its style from <body>, which isn't
      hovered while the pointer is on that scrollbar: <html> still is. */
-  :where(*):hover,
-  :where(:root:hover) > :where(body) {
-    ${SHOWN}: 1;
-    transition-duration: 150ms;
-  }
+  :where(:root:hover) > :where(body) { --arc-peek-hover: 1; }
   ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
   ::-webkit-scrollbar-button { display: none; }
   ::-webkit-scrollbar-corner { background: transparent; }
@@ -59,14 +49,16 @@ const CSS = `@property ${SHOWN} { syntax: '<number>'; inherits: true; initial-va
   ::-webkit-scrollbar-thumb {
     border: 4px solid transparent;
     border-radius: 999px;
-    background: rgb(127 127 127 / calc(0.6 * var(${SHOWN}))) padding-box;
+    background: transparent padding-box;
   }
   ::-webkit-scrollbar-thumb:vertical { min-height: 40px; }
   ::-webkit-scrollbar-thumb:horizontal { min-width: 40px; }
+  :hover::-webkit-scrollbar-thumb,
+  :where(:root:hover) > :where(body)::-webkit-scrollbar-thumb { background-color: ${THUMB}; }
   ::-webkit-scrollbar-thumb:hover { border-width: 2px; background-color: rgb(127 127 127 / 0.75); }
   ::-webkit-scrollbar-thumb:active { border-width: 2px; background-color: rgb(127 127 127 / 0.95); }
   @media (hover: none) {
-    :where(*) { ${SHOWN}: 1; }
+    ::-webkit-scrollbar-thumb { background-color: ${THUMB}; }
   }
 }`;
 
@@ -82,26 +74,38 @@ export function modernScrollbars(ctx: ContentScriptContext) {
     const sheet = style.sheet;
     if (!ctx.isValid || !style.isConnected || !sheet) return;
     sheet.disabled = true; // measure the page without us
-    const theirs = hasWebkitScrollbars(sheet);
+    const everywhere = styledProbeDiffers();
     sheet.disabled = false;
-    if (theirs) style.remove();
+    const scoped = everywhere ? null : siteScrollbarSelectors(sheet);
+    if (!scoped) {
+      style.remove();
+      return;
+    }
+    const css = CSS + stepAsideFor(scoped);
+    if (style.textContent !== css) style.textContent = css;
   };
   if (document.readyState === 'complete') check();
   else ctx.addEventListener(window, 'load', check);
+  // Single-page apps add stylesheets as they navigate. Only <head> is
+  // watched, so the page's own DOM churn costs nothing.
+  let pending = 0;
+  const later = new MutationObserver((records) => {
+    if (pending || !records.some(({ addedNodes }) => Array.from(addedNodes).some(isStylesheet))) return;
+    pending = window.setTimeout(() => {
+      pending = 0;
+      check();
+    }, 500);
+  });
+  const watchHead = () => {
+    if (document.head) later.observe(document.head, { childList: true });
+  };
+  if (document.head) watchHead();
+  else ctx.addEventListener(document, 'DOMContentLoaded', watchHead, { once: true });
+  ctx.onInvalidated(() => {
+    later.disconnect();
+    clearTimeout(pending);
+  });
   ctx.onInvalidated(() => style.remove());
-
-  // Our fade's transition events are no business of the page: a handler
-  // waiting for its own transitionend would take ours for it.
-  for (const type of ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'] as const) {
-    ctx.addEventListener(window, type, (event) => {
-      if (event.propertyName === SHOWN) event.stopImmediatePropagation();
-    }, { capture: true });
-  }
-}
-
-/** The page styles scrollbars the old WebKit way. */
-function hasWebkitScrollbars(ours: CSSStyleSheet): boolean {
-  return styledProbeDiffers() || readableSheetsMention(ours);
 }
 
 /**
@@ -126,8 +130,28 @@ function styledProbeDiffers(): boolean {
   return differs;
 }
 
-/** Rules aimed at particular elements (`.list::-webkit-scrollbar`) in the sheets we may read. */
-function readableSheetsMention(ours: CSSStyleSheet): boolean {
+const isStylesheet = (node: Node) =>
+  node instanceof HTMLStyleElement || (node instanceof HTMLLinkElement && /\bstylesheet\b/i.test(node.rel));
+
+/** Our layer undoes itself on these elements: back to the browser's own, under the site's. */
+function stepAsideFor(selectors: string[]): string {
+  if (selectors.length === 0) return '';
+  // :is() forgives a selector it can't parse; :not(#…) outranks every rule above.
+  const element = `:is(${selectors.join(', ')}):not(#arc-peek-none)`;
+  const parts = ['', '-thumb', '-track', '-track-piece', '-button', '-corner', '-resizer']
+    .map((part) => `${element}::-webkit-scrollbar${part}`);
+  return `\n@layer arc-peek-scrollbars {\n  ${parts.join(',\n  ')} { all: revert-layer; }\n}`;
+}
+
+const STATES = /:(?:hover|active|focus|focus-within|focus-visible|window-inactive)\b/g;
+
+/**
+ * The elements the page's readable sheets give their own WebKit scrollbars
+ * (`.list::-webkit-scrollbar`), or null when a rule reaches every element or
+ * can't be pinned to one. Cross-origin sheets without CORS can't be read.
+ */
+function siteScrollbarSelectors(ours: CSSStyleSheet): string[] | null {
+  const found = new Set<string>();
   for (const sheet of Array.from(document.styleSheets)) {
     if (sheet === ours) continue;
     let rules: CSSRuleList;
@@ -136,9 +160,60 @@ function readableSheetsMention(ours: CSSStyleSheet): boolean {
     } catch {
       continue;
     }
+    // A large site has tens of thousands of rules: read each sheet once,
+    // again only if it grew (CSS-in-JS libraries insert rules as they go).
+    let seen = scanned.get(sheet);
+    if (!seen || seen.length !== rules.length) {
+      seen = { length: rules.length, selectors: scan(rules) };
+      scanned.set(sheet, seen);
+    }
+    if (!seen.selectors) return null;
+    for (const selector of seen.selectors) found.add(selector);
+  }
+  return [...found];
+}
+
+const scanned = new WeakMap<CSSStyleSheet, { length: number; selectors: string[] | null }>();
+
+function scan(rules: CSSRuleList): string[] | null {
+  const found = new Set<string>();
+  const visit = (rules: CSSRuleList): boolean => {
     for (const rule of Array.from(rules)) {
-      if (rule.cssText.includes('::-webkit-scrollbar')) return true;
+      if (rule instanceof CSSStyleRule && rule.selectorText.includes('::-webkit-scrollbar')) {
+        for (const selector of splitList(rule.selectorText)) {
+          const at = selector.indexOf('::-webkit-scrollbar');
+          if (at < 0) continue;
+          let prefix = selector.slice(0, at);
+          // `.list ::-webkit-scrollbar`: every element inside the list.
+          if (/[\s>+~]$/.test(prefix)) prefix += '*';
+          const element = prefix.replace(STATES, '').trim();
+          if (!element || element === '*' || element.includes('&')) return false;
+          found.add(element);
+        }
+      }
+      // @media, @supports, @layer, @container and nested rules.
+      const nested = (rule as CSSGroupingRule).cssRules;
+      if (nested && !visit(nested)) return false;
+    }
+    return true;
+  };
+  return visit(rules) ? [...found] : null;
+}
+
+/** A selector list split at its top-level commas, not those inside :is() and the like. */
+function splitList(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    else if (c === ',' && depth === 0) {
+      parts.push(list.slice(start, i).trim());
+      start = i + 1;
     }
   }
-  return false;
+  parts.push(list.slice(start).trim());
+  return parts;
 }
