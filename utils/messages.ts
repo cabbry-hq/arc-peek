@@ -27,9 +27,10 @@ export type ToBackground =
   | { type: 'peek:control'; peekId: string; action: PageAction }
   /**
    * Peek `peekId` is about to load `url`: let frames in this tab ignore
-   * anti-framing headers. Resolves false if that failed.
+   * anti-framing headers. Resolves false if that failed. `restore`: it is the
+   * tab's saved floating tile, reopened, and takes over its snapshot.
    */
-  | { type: 'peek:prepare'; peekId: string; url: string }
+  | { type: 'peek:prepare'; peekId: string; url: string; restore?: boolean }
   /** Peek `peekId` has closed. */
   | { type: 'peek:release'; peekId: string }
   /** A link was triggered in a sub-frame; open it from the tab's top frame. */

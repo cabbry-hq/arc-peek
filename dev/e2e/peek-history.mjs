@@ -7,8 +7,8 @@ const a = 'https://a.test/';
 const b = 'https://b.test/';
 const update = (url, key, rest) => history.update({ url, history: { key, ...rest } });
 
-update(a, 'first');
-update(a, 'first'); // pageshow or reload
+assert.equal(update(a, 'first'), true, 'a new entry, which other peeks must not traverse across');
+assert.equal(update(a, 'first'), false); // pageshow or reload
 assert(!history.canGo('back'));
 update(a, 'second', { back: 'first' }); // pushState to the same URL
 assert.deepEqual(history.go('back'), { type: 'traverse', key: 'first' });

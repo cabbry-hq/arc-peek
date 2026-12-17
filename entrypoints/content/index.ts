@@ -1,7 +1,7 @@
 import './style.css';
 import type { ContentScriptContext } from '#imports';
 import { imageFromEvent, linkFromEvent, toPeekableUrl } from '@/utils/links';
-import { DIRECT_PEEK_ATTR, sendToBackground, type FloatingPeek, type ToContent } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, sendToBackground, type FloatingPeek, type PageState, type ToContent } from '@/utils/messages';
 import { getSettings, watchSettings, type Settings } from '@/utils/settings';
 import { watchHolds } from './hold';
 import { controlPage, watchPageHistory } from './page-history';
@@ -160,7 +160,7 @@ export default defineContentScript({
           if (!isTop && previewPage) controlPage(message.action);
           break;
         case 'peek:page':
-          peeks?.find(message.peekId)?.updatePage(message.state);
+          peeks?.updatePage(message.peekId, message.state);
           break;
         case 'peek:loading':
           peeks?.find(message.peekId)?.setLoading(message.loading);
@@ -272,29 +272,45 @@ function originElement(event: Event): Element | null {
   return null;
 }
 
-/** Peeks live in the top frame, one at a time (the list may also hold one still closing). */
+/**
+ * Peeks live in the top frame: at most one floating tile, and one modal sheet
+ * over it. While a sheet is open no other peek opens.
+ */
 function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings | null) {
+  /** Oldest first: the last one is on top. */
   const stack: PeekView[] = [];
+  /** The peeks showing as a modal sheet (or about to), not as a tile. */
+  const sheets = new Set<PeekView>();
   let leaving = false;
   let scrollLock: (() => void) | null = null;
 
-  const onModal = (modal: boolean) => {
-    if (modal) scrollLock ??= lockScroll();
+  const syncScrollLock = () => {
+    if (sheets.size > 0) scrollLock ??= lockScroll();
     else {
       scrollLock?.();
       scrollLock = null;
     }
   };
 
+  const onModal = (view: PeekView, modal: boolean) => {
+    if (modal) sheets.add(view);
+    else {
+      sheets.delete(view);
+      // One tile at a time: a sheet that floats replaces the older tile, and
+      // the saved tile (peek:save) follows it.
+      for (const other of [...stack]) if (other !== view && !sheets.has(other)) void other.close();
+    }
+    syncScrollLock();
+  };
+
   const onClosed = (view: PeekView) => {
     const index = stack.indexOf(view);
     if (index !== -1) stack.splice(index, 1);
-    // The background drops the header rule only if this peek installed it.
+    sheets.delete(view);
+    // The background drops this peek's own header rule, not the other peek's.
     if (!leaving) void sendToBackground({ type: 'peek:release', peekId: view.id }).catch(() => {});
-    if (stack.length === 0) {
-      observer.disconnect();
-      onModal(false);
-    }
+    if (stack.length === 0) observer.disconnect();
+    syncScrollLock();
   };
 
   const closeAll = () => {
@@ -324,7 +340,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
   const navigation = (window as Window & { navigation?: EventTarget }).navigation;
   navigation?.addEventListener('currententrychange', (event) => {
     if ((event as Event & { navigationType: string }).navigationType !== 'replace') {
-      stack.at(-1)?.hostEntryChanged();
+      for (const view of stack) view.hostEntryChanged();
     }
   }, { signal: ctx.signal });
   navigation?.addEventListener('navigate', (event) => {
@@ -343,19 +359,29 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
 
   const stackApi = {
     find: (id: string) => stack.find((view) => view.id === id),
+
+    updatePage(id: string, state: PageState) {
+      const view = stackApi.find(id);
+      // The peeks' frames share the tab's history: a traversal in the other
+      // peek across this new entry would rewind this one too.
+      if (view?.updatePage(state)) for (const other of stack) if (other !== view) other.hostEntryChanged();
+    },
     handlesEscape: () => stack.at(-1)?.handlesEscape,
 
     async open(url: string, originRect: DOMRect | null, options: { instant?: boolean; restore?: FloatingPeek } = {}) {
       const { instant, restore } = options;
       const settings = getSettings();
-      // One peek at a time. This also covers the context menu and the shortcut
-      // used inside a peek, which reach the top frame through the background.
-      if (leaving || !settings || stack.length > 0) return;
+      // A new peek opens over a floating tile, never over a sheet: that also
+      // covers the context menu and the shortcut used inside a sheet, which
+      // reach the top frame through the background. A saved tile is only
+      // restored into an empty page.
+      if (leaving || !settings || sheets.size > 0 || (restore && stack.length > 0)) return;
       if (stack.length === 0) observer.observe(document.documentElement, { childList: true });
-      onModal(!restore);
       const onRefused = (view: PeekView) => void stackApi.handleBlocked(view.id, view.url);
       const view = new PeekView({ ctx, url, originRect, instant, restore, settings, onModal, onClosed, onRefused });
       stack.push(view); // before mounting, so a quick second trigger is ignored
+      // The tile below stays as it is: live, inert while the sheet is modal.
+      if (!restore) onModal(view, true);
       try {
         await view.mount();
       } catch (error) {

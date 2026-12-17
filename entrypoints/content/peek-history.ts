@@ -22,17 +22,20 @@ export class PeekHistory {
     return { urls: this.entries.map(({ url }) => url), index: this.index };
   }
 
-  // A native traversal across a host pushState can rewind both documents.
-  // Keep the URLs, but never traverse to a key from before that boundary.
+  // A native traversal across a host pushState can rewind both documents,
+  // and so can one across an entry another peek's page added. Keep the URLs,
+  // but never traverse to a key from before that boundary.
   hostEntryChanged() {
     for (const entry of this.entries) entry.key = undefined;
   }
 
+  /** True when the page added an entry to the tab's history. */
   update({ url, history }: PageState) {
     this.page = history;
     // webNavigation supplies the address before the new page's script starts.
     // Record it once we have the key, so reloads and pageshow are idempotent.
-    if (!history) return;
+    if (!history) return false;
+    let added = false;
     const { key } = history;
     const current = this.entries[this.index];
     const known = key ? this.entries.findIndex((entry) => entry.key === key) : -1;
@@ -48,8 +51,10 @@ export class PeekHistory {
       // A new entry (even pushState to the same URL) discards Forward.
       this.index++;
       this.entries.length = this.index;
+      added = true;
     }
     this.entries[this.index] = { url, key };
+    return added;
   }
 
   cancel() {

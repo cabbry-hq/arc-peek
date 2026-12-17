@@ -12,7 +12,8 @@ export const EXT_ORIGIN = `moz-extension://${EXT_UUID}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Starts geckodriver and a headless Firefox with the add-on from `extDir` installed. */
-export async function launchFirefox(extDir, { headless = true, prefs = {}, port = 4455 + Math.floor(Math.random() * 500) } = {}) {
+/** `insecureCerts`: accept self-signed certificates (a local https server). */
+export async function launchFirefox(extDir, { headless = true, prefs = {}, insecureCerts = false, port = 4455 + Math.floor(Math.random() * 500) } = {}) {
   // Its own BiDi port: geckodriver's default, 9222, is usually Chrome's debugging port.
   const driver = spawn('geckodriver', ['--port', String(port), '--websocket-port', String(port + 1), '--allow-system-access'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
@@ -42,11 +43,12 @@ export async function launchFirefox(extDir, { headless = true, prefs = {}, port 
       alwaysMatch: {
         browserName: 'firefox',
         webSocketUrl: true,
+        acceptInsecureCerts: insecureCerts,
         'moz:firefoxOptions': {
           args: headless ? ['-headless'] : [],
           prefs: {
             // A fixed moz-extension:// origin, so tests can open the add-on's pages.
-            'extensions.webextensions.uuids': JSON.stringify({ 'arc-peek@inj-src': EXT_UUID }),
+            'extensions.webextensions.uuids': JSON.stringify({ 'arc-peek@cabbry.com': EXT_UUID }),
             'ui.prefersReducedMotion': 0,
             // Console messages (content scripts and the background too) go to
             // stdout, which ends up in log().

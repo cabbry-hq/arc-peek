@@ -69,7 +69,8 @@ interface PeekViewOptions {
   instant?: boolean;
   restore?: FloatingPeek;
   settings: Settings;
-  onModal: (modal: boolean) => void;
+  /** The peek became a modal sheet (true) or a floating tile (false). */
+  onModal: (view: PeekView, modal: boolean) => void;
   onClosed: (view: PeekView) => void;
   /** The header rule couldn't be installed: the page would refuse to show. */
   onRefused: (view: PeekView) => void;
@@ -192,7 +193,7 @@ export class PeekView {
     this.address.addEventListener('blur', () => this.showHost());
     this.applySettings(this.settings);
     this.tile = new FloatingTile(this.dialog, this.stage, (modal) => {
-      this.options.onModal(modal);
+      this.options.onModal(this, modal);
       for (const action of ['minimize', 'maximize'] as const) {
         const { icon, label } = MODE_ACTIONS[action][modal ? 'sheet' : 'tile'];
         const button = this.button(action);
@@ -224,7 +225,9 @@ export class PeekView {
     setTimeout(settle, moving ? Math.round(OPEN_MS * BLUR_AT) : 0);
     const [, ready] = await Promise.all([
       this.animateIn().then(settle),
-      sendToBackground<boolean>({ type: 'peek:prepare', peekId: this.id, url: this.url }).catch(() => false),
+      sendToBackground<boolean>({
+        type: 'peek:prepare', peekId: this.id, url: this.url, restore: !!this.options.restore,
+      }).catch(() => false),
     ]);
     this.stage.style.willChange = 'auto'; // landed: free the compositor layer
     if (this.closing) return;
@@ -281,6 +284,7 @@ export class PeekView {
     this.history.hostEntryChanged();
   }
 
+  /** True when the page added an entry to the tab's history (see PeekHistory.update). */
   updatePage(state: PageState) {
     // A late message from a hidden document can't replace the refused URL.
     this.currentUrl = this.blockedUrl ?? state.url;
@@ -288,11 +292,12 @@ export class PeekView {
     this.frame.title = `Peek: ${hostOf(this.currentUrl)}`;
     if (this.ui?.shadow.activeElement === this.address) this.address.value = this.currentUrl;
     else this.showHost();
-    this.history.update(this.blockedUrl ? { url: this.blockedUrl } : state);
+    const added = this.history.update(this.blockedUrl ? { url: this.blockedUrl } : state);
     this.button('back').disabled = !this.history.canGo('back');
     this.button('forward').disabled = !this.history.canGo('forward');
     this.button('reload').disabled = !!this.blockedUrl || !state.history;
     if (state.history || this.blockedUrl) this.save();
+    return added;
   }
 
   /**
