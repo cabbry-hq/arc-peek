@@ -155,13 +155,20 @@ dialog.resizing {
   height: calc(var(--frame) + 4px);
   cursor: ns-resize;
 }
-.handle-corner {
+.handle-corner,
+.handle-bottom-left {
   /* Mostly outside the panel, clear of the page's own scrollbar. */
-  right: -10px;
   bottom: -10px;
   width: 16px;
   height: 16px;
+}
+.handle-corner {
+  right: -10px;
   cursor: nwse-resize;
+}
+.handle-bottom-left {
+  left: -10px;
+  cursor: nesw-resize;
 }
 
 .actions {
@@ -444,29 +451,8 @@ dialog.peek[data-tile]::backdrop {
   pointer-events: auto;
 }
 .grip,
-.thumbnail,
-.handle-bottom-left {
+.thumbnail {
   display: none;
-}
-[data-tile] .handle-bottom-left {
-  display: block;
-  left: -10px;
-  bottom: -10px;
-  width: 16px;
-  height: 16px;
-  cursor: nesw-resize;
-}
-[data-tile] .handle-corner::after,
-[data-tile] .handle-bottom-left::after {
-  content: '';
-  position: absolute;
-  inset: 0 3px 3px 0;
-  border: solid var(--button-fg);
-  border-width: 0 3px 3px 0;
-  border-bottom-right-radius: 11px;
-}
-[data-tile] .handle-bottom-left::after {
-  transform: scaleX(-1);
 }
 [data-tile] .actions .grip {
   display: grid;

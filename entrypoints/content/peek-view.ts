@@ -475,17 +475,19 @@ export class PeekView {
     const vh = innerHeight;
     let width = this.settings.width;
     let height = this.settings.height;
+    const corner = edge === 'corner' || edge === 'bottom-left';
     const sizesWidth = edge !== 'bottom';
-    const sizesHeight = edge === 'bottom' || edge === 'corner';
+    const sizesHeight = edge === 'bottom' || corner;
 
     const onMove = (move: PointerEvent) => {
       const dx = move.clientX - start.x;
       const dy = move.clientY - start.y;
-      if (edge === 'left' || edge === 'right' || edge === 'corner') {
-        const px = start.rect.width + (edge === 'left' ? -dx : dx) * 2;
+      if (sizesWidth) {
+        const leftSide = edge === 'left' || edge === 'bottom-left';
+        const px = start.rect.width + (leftSide ? -dx : dx) * 2;
         width = toPercent(Math.max(px, MIN_PX.width), vw);
       }
-      if (edge === 'bottom' || edge === 'corner') {
+      if (sizesHeight) {
         const px = start.rect.height + this.menu.barHeight + 5 + dy * 2; // include the bar and bottom rim
         height = toPercent(Math.max(px, MIN_PX.height), vh);
       }
