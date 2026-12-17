@@ -41,6 +41,8 @@ export function controlPage(action: PageAction) {
     return;
   }
   if (action.type === 'replace') {
+    // Only ever a page the peek showed before: never javascript: or the like.
+    if (!/^https?:/i.test(action.url)) return;
     location.replace(action.url);
     return;
   }
