@@ -38,9 +38,37 @@ try {
   assert(await locked());
   const frame = (await ff.tree(context))[0].children[0].context;
   const inside = (fn) => ff.evaluate(frame, fn);
-  const timeOrigin = await inside(() => performance.timeOrigin);
+  const host = await page(() => {
+    history.pushState({}, '', '#host');
+    return location.href;
+  });
+  await click(102, 45); // disabled Back must never traverse the host
+  assert.equal(await page(() => location.href), host);
+  await inside(() => {
+    history.pushState({}, '', '?one');
+    history.pushState({}, '', '?two');
+  });
+  await sleep(300);
+  await click(102, 45);
+  await sleep(300);
+  assert.equal(await inside(() => location.search), '?one');
+  await click(134, 45);
+  await sleep(300);
+  assert.equal(await inside(() => location.search), '?two');
+  await page(() => history.pushState({}, '', '#later'));
+  await click(102, 45); // crossing this boundary would also rewind the host SPA
+  await sleep(300);
+  assert.equal(await page(() => location.hash), '#later');
+  assert.equal(await inside(() => location.search), '?two');
+  const beforeReload = await inside(() => performance.timeOrigin);
+  await click(980, 45);
+  await sleep(800);
+  const sheetReload = await inside(() => performance.timeOrigin);
+  assert.notEqual(sheetReload, beforeReload);
+  assert.equal(await inside(() => location.search), '?two');
+  assert.equal(await page(() => location.hash), '#later');
 
-  await click(1394, 237); // fourth side button
+  await click(1274, 45); // sheet minimize
   await sleep(500);
   assert(!(await locked()));
   assert(await hit(1044, 34));
@@ -59,7 +87,17 @@ try {
   await escape();
   assert(await hit(1044, 34), 'host Escape left the tile open');
 
-  await drag(1044, 34, 790, 135);
+  await drag(1425, 665, 985, 665);
+  assert.equal(await inside(() => innerWidth), 320);
+  await click(743, 34); // URL hidden at minimum width, Reload moves beside Forward
+  await sleep(800);
+  const timeOrigin = await inside(() => performance.timeOrigin);
+  assert.notEqual(timeOrigin, sheetReload);
+  assert.equal(await inside(() => location.search), '?two');
+  await drag(985, 665, 1425, 665);
+  assert.equal(await inside(() => innerWidth), 760);
+
+  await drag(800, 34, 546, 135);
   assert(!(await hit(1044, 34)));
   assert(await hit(790, 135));
   await drag(1171, 765, 1071, 685);
@@ -75,28 +113,28 @@ try {
   await mini();
   await mouse(move(130, 140));
   await sleep(600);
-  assert(await hit(790, 135), 'hover restores the dragged position');
-  await mouse(move(255, 580));
+  assert(await hit(480, 135), 'hover grows from the snapped corner');
+  await mouse(move(880, 580));
   await sleep(800);
   await mini();
   await mouse(move(129, 141));
   await sleep(600);
-  await click(685, 226); // inside the live iframe
-  await mouse(move(255, 580));
+  await click(450, 226); // inside the live iframe
+  await mouse(move(880, 580));
   await sleep(800);
-  assert(await hit(790, 135), 'click pins the tile');
+  assert(await hit(480, 135), 'click pins the tile');
 
-  await click(457, 135); // toolbar minimize
+  await click(597, 34); // toolbar minimize
   await sleep(500);
-  assert(await hit(1300, 125), 'toolbar minimize snaps from the full window centre');
-  await drag(1300, 125, 1270, 810);
+  assert(await hit(130, 125), 'toolbar minimize snaps from the full window centre');
+  await drag(130, 125, 1270, 810);
   await sleep(500);
   assert(await hit(1300, 800), 'thumbnail dragged to bottom right');
-  assert(!(await hit(1300, 125)));
+  assert(!(await hit(130, 125)));
   await click(1300, 800);
   await sleep(500);
-  assert(await hit(790, 135));
-  await click(428, 135); // back to sheet
+  assert(await hit(1100, 420));
+  await click(1377, 334); // maximize to sheet
   await sleep(500);
   assert(await locked());
   assert.equal(await inside(() => performance.timeOrigin), timeOrigin, 'same document after round trip');
