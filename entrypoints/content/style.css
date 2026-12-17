@@ -170,7 +170,7 @@ dialog.resizing {
   left: calc(-1 * var(--frame));
   right: calc(-1 * var(--frame));
   height: var(--bar);
-  padding: 0 var(--frame);
+  padding: 0 4px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -178,38 +178,62 @@ dialog.resizing {
   container-type: inline-size;
   border-radius: 15px 15px 0 0;
 }
+dialog.peek {
+  --hover: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.09));
+  --press: light-dark(rgb(0 0 0 / 0.11), rgb(255 255 255 / 0.15));
+}
 button.icon {
   position: relative;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
-  color: var(--button-fg);
+  color: color-mix(in srgb, var(--button-fg) 78%, transparent);
   cursor: pointer;
-  transition: background-color 120ms, transform 120ms;
+  transition: background-color 160ms ease, color 160ms ease,
+    transform 120ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease, visibility 0s;
+}
+/* A taller hit area than the circle shows. */
+button.icon::before {
+  content: '';
+  position: absolute;
+  inset: -4px -1px;
 }
 button.icon svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  /* 1.5px on screen at 16px. */
+  stroke-width: 2.25;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 button.icon:disabled {
-  opacity: 0.32;
+  opacity: 0.3;
   cursor: default;
 }
-button.icon:enabled:is(:hover, :focus-visible) {
-  background: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.12));
+@media (hover: hover) {
+  button.icon:enabled:hover {
+    background: var(--hover);
+    color: var(--button-fg);
+    transition-duration: 60ms;
+  }
 }
 button.icon:enabled:active {
-  transform: scale(0.92);
+  background: var(--press);
+  color: var(--button-fg);
+  transform: scale(0.94);
+}
+/* Fades out after a beat, so a load that briefly forgets history doesn't blink. */
+[data-no-history] :is([data-action='back'], [data-action='forward']) {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms ease 200ms, visibility 0s 320ms;
 }
 [data-action='minimize'] {
   margin-left: auto;
@@ -221,7 +245,7 @@ button.icon:enabled:active {
   width: clamp(164px, 44%, 540px);
   display: flex;
   align-items: center;
-  border-radius: 8px;
+  border-radius: 999px;
   background: light-dark(rgb(255 255 255 / 0.8), rgb(0 0 0 / 0.24));
   box-shadow: inset 0 0 0 1px var(--frame-edge);
 }
@@ -244,15 +268,20 @@ button.icon:enabled:active {
   padding-left: 10px;
   outline: 2px solid #3d9bff;
 }
+/* Concentric with the pill: r11 at a 2px inset inside r13. */
 .address button {
   position: absolute;
-  right: 1px;
-  width: 26px;
-  height: 24px;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+}
+.address button::before {
+  inset: -5px -2px;
 }
 .address button svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.57;
 }
 /* Once a centred address can't fit beside the three window controls,
    keep reload with the navigation arrows and free the middle for dragging. */
@@ -266,13 +295,21 @@ button.icon:enabled:active {
   .address button {
     position: relative;
     right: auto;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
+  }
+  .address button svg {
+    width: 16px;
+    height: 16px;
+    stroke-width: 2.25;
   }
 }
 button:focus-visible {
   outline: 2px solid #3d9bff;
   outline-offset: 2px;
+}
+button.icon:focus-visible {
+  outline-offset: 0;
 }
 
 /* Shown when a site refuses to be embedded and the fallback is "message". */
@@ -412,7 +449,8 @@ dialog.peek[data-tile]::backdrop {
   cursor: pointer;
 }
 @media (prefers-reduced-motion: reduce) {
-  button.icon {
+  button.icon,
+  [data-no-history] :is([data-action='back'], [data-action='forward']) {
     transition: none;
   }
 }

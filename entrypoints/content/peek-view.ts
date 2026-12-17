@@ -6,17 +6,36 @@ import { FloatingTile } from './floating-tile';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
-  back: 'M15 5 8 12l7 7',
-  forward: 'm9 5 7 7-7 7',
-  reload: 'M20 10a8 8 0 1 0-.6 6M20 4v6h-6',
-  minimize: 'M5 16h14',
-  maximize: 'M5 5h14v14H5z',
-  close: 'M5 5l14 14M19 5 5 19',
+  back: 'M14.5 6.5 9 12l5.5 5.5',
+  forward: 'M9.5 6.5 15 12l-5.5 5.5',
+  reload: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5',
+  /** Sheet: a small window lifting into the top-right corner. */
+  float: 'M10 19H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3M21 14v2a3 3 0 0 1-3 3h-4M15 4h4a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  /** Sheet: a box with an arrow leaving it, as for any link that opens a tab. */
+  tab: 'M10 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-3M14 4h6v6M20 4l-9 9',
+  /** Tile: arrows pointing in. */
+  shrink: 'M4 4l6 6M10 5v5H5M20 20l-6-6M14 19v-5h5',
+  /** Tile: arrows pointing out. */
+  expand: 'M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6',
+  close: 'M7 7l10 10M17 7 7 17',
 };
+type Icon = keyof typeof ICONS;
 
-function control(action: keyof typeof ICONS, label: string) {
+/** The two buttons that change with the mode: what they do, and how they look. */
+const MODE_ACTIONS = {
+  minimize: {
+    sheet: { icon: 'float', label: 'Float in a corner' },
+    tile: { icon: 'shrink', label: 'Shrink to thumbnail' },
+  },
+  maximize: {
+    sheet: { icon: 'tab', label: 'Open in new tab' },
+    tile: { icon: 'expand', label: 'Back to full size' },
+  },
+} satisfies Record<string, Record<'sheet' | 'tile', { icon: Icon; label: string }>>;
+
+function control(action: string, label: string, icon = action as Icon) {
   return `<button type="button" class="icon" data-action="${action}" title="${label}" aria-label="${label}">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[action]}"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[icon]}"/></svg>
   </button>`;
 }
 
@@ -131,8 +150,8 @@ export class PeekView {
                   <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
                   ${control('reload', 'Reload')}
                 </div>
-                ${control('minimize', 'Minimize to floating window')}
-                ${control('maximize', 'Maximize in a new tab')}
+                ${control('minimize', MODE_ACTIONS.minimize.sheet.label, MODE_ACTIONS.minimize.sheet.icon)}
+                ${control('maximize', MODE_ACTIONS.maximize.sheet.label, MODE_ACTIONS.maximize.sheet.icon)}
                 ${control('close', 'Close peek (Esc)')}
               </div>
             </div>
@@ -159,10 +178,12 @@ export class PeekView {
     this.applySettings(this.settings);
     this.tile = new FloatingTile(this.dialog, this.stage, (modal) => {
       this.options.onModal(modal);
-      const minimize = this.button('minimize');
-      const maximize = this.button('maximize');
-      minimize.title = minimize.ariaLabel = modal ? 'Minimize to floating window' : 'Minimize to preview';
-      maximize.title = maximize.ariaLabel = modal ? 'Maximize in a new tab' : 'Maximize to sheet';
+      for (const action of ['minimize', 'maximize'] as const) {
+        const { icon, label } = MODE_ACTIONS[action][modal ? 'sheet' : 'tile'];
+        const button = this.button(action);
+        button.title = button.ariaLabel = label;
+        button.querySelector('path')!.setAttribute('d', ICONS[icon]);
+      }
     });
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
@@ -222,7 +243,7 @@ export class PeekView {
     return !this.tile || this.tile.modal || !!this.ui?.shadow.activeElement;
   }
 
-  private button(action: keyof typeof ICONS) {
+  private button(action: string) {
     return this.dialog.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
   }
 
@@ -244,6 +265,9 @@ export class PeekView {
     this.button('back').disabled = !back || !this.entries.has(back);
     this.button('forward').disabled = !forward || !this.entries.has(forward);
     this.button('reload').disabled = !this.history;
+    // A fresh peek has no history: hide the dead pair (keeping its space).
+    this.dialog.toggleAttribute('data-no-history',
+      this.button('back').disabled && this.button('forward').disabled);
   }
 
   updatePage(state: PageState) {
