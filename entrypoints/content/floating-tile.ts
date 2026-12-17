@@ -2,6 +2,8 @@ type Box = Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>;
 type Mode = 'sheet' | 'floating' | 'mini' | 'hover';
 
 const GAP = 16;
+/** After shrinking to the thumbnail, how long hovering it does nothing. */
+const HOVER_BLOCK_MS = 600;
 const BAR = 36;
 const MIN_WIDTH = 320;
 const MIN_HEIGHT = 220;
@@ -21,6 +23,15 @@ export class FloatingTile {
   private readonly events = new AbortController();
   private gesture?: AbortController;
   private hoverTimer?: number;
+  /**
+   * Set when the tile shrinks to the thumbnail. The pointer that pressed
+   * shrink (or let go of a resize) is usually right where the thumbnail lands,
+   * so hovering can't restore it for a moment, nor until that pointer has left.
+   */
+  private hoverBlocked = false;
+  private hoverBlockTimer?: number;
+  /** Where the last press or release happened: the pointer that shrank the tile. */
+  private lastPointer = { x: -1, y: -1 };
   private draggedThumb = false;
   private readonly grip: HTMLButtonElement;
   private readonly thumb: HTMLButtonElement;
@@ -33,6 +44,9 @@ export class FloatingTile {
     this.grip = dialog.querySelector('.grip')!;
     this.thumb = dialog.querySelector('.thumbnail')!;
     const { signal } = this.events;
+    for (const type of ['pointerdown', 'pointerup'] as const) {
+      window.addEventListener(type, (e) => (this.lastPointer = { x: e.clientX, y: e.clientY }), { capture: true, signal });
+    }
     this.grip.addEventListener('pointerdown', (e) => this.drag(e, 'move'));
     this.grip.addEventListener('keydown', (e) => this.onKey(e));
     this.thumb.addEventListener('keydown', (e) => this.onKey(e));
@@ -42,11 +56,12 @@ export class FloatingTile {
 
     // A stationary pointer after a resize mustn't immediately undo the snap.
     this.thumb.addEventListener('pointermove', (e) => {
-      if (this.mode !== 'mini' || e.buttons || e.pointerType === 'touch' || this.hoverTimer) return;
+      if (this.mode !== 'mini' || this.hoverBlocked || e.buttons || e.pointerType === 'touch' || this.hoverTimer) return;
       this.hoverTimer = window.setTimeout(() => this.show('hover'), 100);
     });
     this.thumb.addEventListener('pointerleave', () => {
       if (this.mode === 'mini') this.clearHover();
+      if (this.hoverBlocked && !this.hoverBlockTimer) this.hoverBlocked = false;
     });
     this.thumb.addEventListener('pointerdown', (e) => {
       this.clearHover();
@@ -115,6 +130,26 @@ export class FloatingTile {
     }
   }
 
+  private blockHover() {
+    clearTimeout(this.hoverBlockTimer);
+    this.hoverBlocked = true;
+    this.hoverBlockTimer = window.setTimeout(() => {
+      this.hoverBlockTimer = undefined;
+      if (!this.thumb.matches(':hover')) {
+        this.hoverBlocked = false;
+        return;
+      }
+      const { left, right, top, bottom } = this.thumb.getBoundingClientRect();
+      const { x, y } = this.lastPointer;
+      // The pointer that shrank it is still resting there: wait for it to
+      // leave (see pointerleave). One that arrived since is a real hover.
+      if (x >= left && x <= right && y >= top && y <= bottom) return;
+      this.hoverBlocked = false;
+      // Not mid-drag: the thumbnail moves under a held pointer.
+      if (this.mode === 'mini' && !this.gesture) this.hoverTimer = window.setTimeout(() => this.show('hover'), 100);
+    }, HOVER_BLOCK_MS);
+  }
+
   private clearHover() {
     clearTimeout(this.hoverTimer);
     this.hoverTimer = undefined;
@@ -129,6 +164,7 @@ export class FloatingTile {
 
   private show(mode: Mode) {
     this.clearHover();
+    if (mode === 'mini' && this.mode !== 'hover') this.blockHover();
     const { dialog, stage } = this;
     const from = stage.getBoundingClientRect();
     const focused = this.focused;
