@@ -5,7 +5,11 @@ export type PageAction = { type: 'reload' } | { type: 'stop' }
 export interface PageState {
   url: string;
   /** Present once the page's content script can handle commands. */
-  history?: { key?: string; back?: string; forward?: string; replace?: boolean };
+  history?: {
+    key?: string; back?: string; forward?: string; replace?: boolean;
+    /** The page is about to replace this entry with a new address, which counts as a new step. */
+    push?: boolean;
+  };
 }
 
 export interface TileState {
@@ -24,6 +28,8 @@ export type ToBackground =
   | { type: 'peek:restore' }
   | { type: 'peek:save'; peekId: string; state: FloatingPeek | null }
   | { type: 'peek:page'; state: PageState }
+  /** From the page a peek shows: run the page-world half of keeping it out of the tab's history. */
+  | { type: 'peek:page-world' }
   | { type: 'peek:control'; peekId: string; action: PageAction }
   /**
    * Peek `peekId` is about to load `url`: let frames in this tab ignore

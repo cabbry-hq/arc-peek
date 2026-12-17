@@ -27,7 +27,7 @@ export default defineConfig({
     name: command === 'serve' ? 'Arc Peek (dev)' : 'Arc Peek: Link preview',
     description:
       'Preview links without leaving the page, like Peek in the Arc browser.',
-    permissions: ['storage', 'declarativeNetRequest', 'webNavigation', 'contextMenus'],
+    permissions: ['storage', 'declarativeNetRequest', 'webNavigation', 'contextMenus', 'scripting'],
     host_permissions: ['<all_urls>'],
     homepage_url: 'https://cabbry.com/arc-peek/',
     action: { default_title: command === 'serve' ? 'Arc Peek (dev) settings' : 'Arc Peek settings' },

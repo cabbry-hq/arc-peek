@@ -1,0 +1,60 @@
+// Steps inside a peek stay out of the tab's own history: links, #fragment
+// jumps, GET forms and pushState all replace the frame's entry, and the peek's
+// own Back and Forward still walk them. Serve dev/ on port 5180.
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { launchFirefox } from './gecko.mjs';
+
+const ff = await launchFirefox(process.argv[2] ?? '.output/firefox-mv3');
+try {
+  const [{ context }] = await ff.tree();
+  const page = (fn, ...a) => ff.evaluate(context, fn, ...a);
+  const locked = () => page(() => document.documentElement.style.overflow === 'hidden');
+  const frame = async () => (await ff.tree(context))[0].children[0]?.context;
+  const inside = async (fn) => ff.evaluate(await frame(), fn);
+  const where = () => inside(() => location.search + location.hash);
+  const tabLength = () => page(() => history.length);
+
+  await ff.bidi('browsingContext.setViewport', { context, viewport: { width: 1440, height: 900 } });
+  await ff.navigate(context, 'http://127.0.0.1:5180/corners.html');
+  await page(() => { document.querySelector('a').href = '/tab-history.html'; });
+  await sleep(300);
+  await ff.click(context, 55, 30, { shift: true });
+  await sleep(1400);
+  assert(await locked(), 'peek opened');
+  const start = await tabLength();
+  const navigationApi = await inside(() => 'navigation' in window);
+
+  await inside(() => document.getElementById('next').click());
+  await sleep(900);
+  assert.equal(await where(), '?page=2', 'link followed');
+  await inside(() => document.getElementById('jump').click());
+  await sleep(400);
+  assert.equal(await where(), '?page=2#far', 'fragment jump');
+  await inside(() => document.getElementById('spa').click());
+  await sleep(400);
+  assert.equal(await where(), '?route=spa', 'pushState');
+  await inside(() => document.getElementById('search').requestSubmit());
+  await sleep(900);
+  assert.equal(await where(), '?q=arc', 'GET form');
+  assert.equal(await tabLength(), start, 'nothing added to the tab’s history');
+
+  // The peek's own Back and Forward still walk every step.
+  const back = async (expected) => {
+    await ff.click(context, 102, 45);
+    await sleep(900);
+    assert.equal(await where(), expected);
+  };
+  await back('?route=spa');
+  await back('?page=2#far');
+  await back('?page=2');
+  await back('');
+  await ff.click(context, 134, 45); // Forward
+  await sleep(900);
+  assert.equal(await where(), '?page=2');
+  assert.equal(await tabLength(), start, 'nor by walking back and forward');
+
+  console.log(`PASS links, fragments, pushState and GET forms stay out of the tab's history (Navigation API: ${navigationApi})`);
+} finally {
+  await ff.close();
+}

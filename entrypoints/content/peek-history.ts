@@ -9,6 +9,8 @@ export class PeekHistory {
   private entries: Entry[] = [];
   private index = -1;
   private replacing?: number;
+  /** The page replaced its entry for what would have been a new one (see keepOutOfTabHistory). */
+  private pushing = false;
   private page?: PageState['history'];
 
   constructor(saved?: FloatingPeek['history']) {
@@ -38,13 +40,22 @@ export class PeekHistory {
     let added = false;
     const { key } = history;
     const current = this.entries[this.index];
+    if (history.push) this.pushing = this.replacing === undefined;
     const known = key ? this.entries.findIndex((entry) => entry.key === key) : -1;
-    if (this.replacing !== undefined) {
+    if (this.pushing && current && current.url !== url) {
+      // A replacement standing in for a new entry: forward is discarded as
+      // usual, and the reused key belongs to the new step only.
+      this.pushing = false;
+      if (key) for (const entry of this.entries) if (entry.key === key) entry.key = undefined;
+      this.index++;
+      this.entries.length = this.index;
+    } else if (this.replacing !== undefined) {
       // location.replace can reuse the outgoing key. It now belongs to the
       // destination, including when the server redirected the request.
       if (known >= 0) this.entries[known]!.key = undefined;
       this.index = this.replacing;
       this.replacing = undefined;
+      this.pushing = false;
     } else if (known >= 0) {
       this.index = known;
     } else if (!current || (!history.replace && (current.url !== url || (key && current.key)))) {
@@ -59,6 +70,7 @@ export class PeekHistory {
 
   cancel() {
     this.replacing = undefined;
+    this.pushing = false;
   }
 
   private target(direction: Direction) {
@@ -75,6 +87,7 @@ export class PeekHistory {
     const { key, url } = this.entries[target]!;
     if (key && key === this.page?.[direction]) return { type: 'traverse', key };
     this.replacing = target;
+    this.pushing = false;
     return { type: 'replace', url };
   }
 }

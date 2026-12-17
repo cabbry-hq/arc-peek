@@ -4,6 +4,7 @@ import type { FloatingPeek, ToBackground, ToContent } from '@/utils/messages';
 import { PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 import { rememberSurface } from '@/utils/surfaces';
+import { PUSH_EVENT, replacePushState } from '@/utils/tab-history';
 
 /**
  * Why sites "refused to connect" before 1.4: the old rule matched the exact
@@ -360,6 +361,21 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         if (!peekId) return false;
         return sendToTab(tabId, { type: 'peek:page', peekId, state: message.state });
       });
+    case 'peek:page-world':
+      if (!hasTab || !sender.frameId) return false;
+      return inTab(tabId, async () => {
+        const frameId = sender.frameId!;
+        // Only the page a peek shows, never a frame the user browses normally.
+        if (!(await pageOwner(tabId, frameId))) return false;
+        await browser.scripting.executeScript({
+          target: { tabId, frameIds: [frameId] },
+          world: 'MAIN',
+          injectImmediately: true,
+          func: replacePushState,
+          args: [PUSH_EVENT],
+        });
+        return true;
+      }).catch(() => false);
     case 'peek:control':
       if (!fromTop || (message.action.type === 'replace' && !isWebUrl(message.action.url))) return false;
       return inTab(tabId, async () => {

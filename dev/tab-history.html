@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: tab history</title>
+    <style>body { margin: 0; padding: 24px; font: 18px/1.6 system-ui, sans-serif; } #far { margin-top: 2000px; }</style>
+  </head>
+  <body>
+    <h1>Tab history</h1>
+    <p>Peeked, every step here should stay out of the tab's own Back button.</p>
+    <p><a id="next" href="?page=2">Next page</a> · <a id="jump" href="#far">Jump down</a> · <button id="spa" type="button">pushState</button></p>
+    <form id="search" action=""><input name="q" value="arc" /><button>Search (GET)</button></form>
+    <p id="far">Far down</p>
+    <script>
+      document.getElementById('spa').onclick = () => history.pushState({ spa: true }, '', '?route=spa');
+    </script>
+  </body>
+</html>
