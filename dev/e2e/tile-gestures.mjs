@@ -1,7 +1,7 @@
 // Tile gestures, in Firefox. Serve dev/ on port 5180 as for floating.mjs.
 // A tile can hang past the viewport's edges; double-clicking a resize border
 // (tile or sheet) shrinks it to the thumbnail; double-clicking the compact strip brings the
-// full title bar back.
+// full title bar back, and double-clicking the full bar's empty space compacts it.
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { launchFirefox } from './gecko.mjs';
@@ -92,7 +92,13 @@ try {
   assert.equal(await inside(() => innerHeight), fullHeight, 'double-click restored the full bar');
   assert(await locked(), 'and the peek is still open');
 
-  console.log('PASS tile past the edges, never above the top; double-click a border → thumbnail; double-click strip → full bar');
+  // And back: a double-click on the full bar's empty space makes it compact.
+  await dblclick(300, 45); // between Forward and the address
+  await sleep(600);
+  assert.equal(await inside(() => innerHeight), fullHeight + 22, 'double-click on the full bar compacted it');
+  assert(await locked(), 'the peek is still open');
+
+  console.log('PASS tile past the edges, never above the top; double-click a border → thumbnail; double-click strip → full bar and full bar → strip');
 } finally {
   await ff.close();
 }

@@ -135,6 +135,13 @@ export class PeekMenu {
       // doesn't flash the menu first.
       this.clickTimer = setTimeout(() => this.toggle(this.dots, false), DOUBLE_CLICK_MS);
     });
+    // The reverse: a double-click on the full bar's empty space or its grip
+    // makes it compact. Not on its buttons or the address.
+    this.actions.addEventListener('dblclick', (e) => {
+      if (!e.isTrusted || this.compact) return;
+      const target = e.target as Element;
+      if (target === this.actions || target.closest('.grip')) this.toggleCompact();
+    });
     this.dots.addEventListener('keydown', (e) => {
       // In a tile the arrows move it (FloatingTile); in the sheet they open the menu.
       if (host.isSheet()) this.onTriggerKey(e, this.dots);
