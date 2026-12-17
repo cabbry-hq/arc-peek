@@ -9,8 +9,8 @@ import { schemeBehindSheet } from './theme';
 const ICONS = {
   back: 'M14.5 6.5 9 12l5.5 5.5',
   forward: 'M9.5 6.5 15 12l-5.5 5.5',
-  /** A circle open at the top right, its head along the arc. */
-  reload: 'M19.39 13.3A7.5 7.5 0 1 1 16.82 6.26M16.52 2.77 16.82 6.26 13.33 6.56',
+  /** Material Symbols refresh, Apache 2.0 (public/material-symbols.txt). */
+  reload: 'M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-28 106-114 173t-196 67Z',
   stop: 'M6 6l12 12M18 6 6 18',
   /** Sheet: a small window lifting into the top-right corner. */
   float: 'M10 19H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3M21 14v2a3 3 0 0 1-3 3h-4M15 4h4a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
@@ -159,7 +159,10 @@ export class PeekView {
                 <div class="address">
                   <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
                   <button type="button" class="icon reload" data-action="reload" title="Reload" aria-label="Reload">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="to-reload" d="${ICONS.reload}"/><path class="to-stop" d="${ICONS.stop}"/></svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <g class="to-reload"><path transform="translate(0 24) scale(0.025)" d="${ICONS.reload}"/></g>
+                      <g class="to-stop"><path d="${ICONS.stop}"/></g>
+                    </svg>
                   </button>
                 </div>
                 ${control('minimize', MODE_ACTIONS.minimize.sheet.label, MODE_ACTIONS.minimize.sheet.icon)}

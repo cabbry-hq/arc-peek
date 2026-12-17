@@ -231,10 +231,14 @@ button.icon:enabled:active {
 }
 /* Reload turns into stop while the page loads: one glyph turns and fades
    out as the other turns in. */
-.reload path {
+.reload g {
   transform-box: view-box;
   transform-origin: 12px 12px;
   transition: transform 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease;
+}
+.reload .to-reload path {
+  fill: currentColor;
+  stroke: none;
 }
 .reload .to-stop,
 [data-loading] .reload .to-reload {
@@ -323,9 +327,9 @@ button.icon:enabled:active {
   inset: -5px -2px;
 }
 .address button svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2.57;
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
 }
 /* Once a centred address can't fit beside the three window controls,
    keep reload with the navigation arrows and free the middle for dragging. */
@@ -341,11 +345,6 @@ button.icon:enabled:active {
     right: auto;
     width: 28px;
     height: 28px;
-  }
-  .address button svg {
-    width: 16px;
-    height: 16px;
-    stroke-width: 2.25;
   }
 }
 button:focus-visible {
@@ -494,7 +493,7 @@ dialog.peek[data-tile]::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   button.icon,
-  .reload path {
+  .reload g {
     transition: none;
   }
   .loading::after {
