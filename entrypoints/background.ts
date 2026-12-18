@@ -4,7 +4,7 @@ import type { SavedTile, ToBackground, ToContent, ToPeekPage } from '@/utils/mes
 import { MAX_TILES, PEEK_PAGE_PATH } from '@/utils/messages';
 import { getSettings, migrateLegacySettings, writeSettings } from '@/utils/settings';
 import { rememberSurface } from '@/utils/surfaces';
-import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT, patchPageHistory } from '@/utils/tab-history';
+import { PUSH_EVENT, REPLACE_EVENT, RESTATE_EVENT, TRAVERSE_EVENT, patchPageHistory } from '@/utils/tab-history';
 
 /**
  * Why sites "refused to connect" before 1.4: the old rule matched the exact
@@ -396,7 +396,7 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
           world: 'MAIN',
           injectImmediately: true,
           func: patchPageHistory,
-          args: [PUSH_EVENT, TRAVERSE_EVENT, REPLACE_EVENT],
+          args: [PUSH_EVENT, TRAVERSE_EVENT, REPLACE_EVENT, RESTATE_EVENT],
         });
         return true;
       }).catch(() => false);

@@ -1,6 +1,6 @@
 import type { ContentScriptContext } from '#imports';
 import { sendToBackground, type PageAction } from '@/utils/messages';
-import { PUSH_EVENT, REPLACE_EVENT, TRAVERSE_EVENT } from '@/utils/tab-history';
+import { PUSH_EVENT, REPLACE_EVENT, RESTATE_EVENT, TRAVERSE_EVENT } from '@/utils/tab-history';
 
 // Navigation isn't in this version of lib.dom yet. These keys belong to
 // this frame and origin, unlike window.history's joint session history.
@@ -75,7 +75,7 @@ function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string | 
   void sendToBackground({ type: 'peek:page-world' }).catch(() => {});
   ctx.addEventListener(window, PUSH_EVENT as keyof WindowEventMap, (event) => {
     const url = (event as CustomEvent<unknown>).detail;
-    // Before the page's replaceState overwrites this address's state.
+    // Where the reader was, before the page moves on.
     if (typeof url === 'string') remember();
     if (typeof url === 'string' || url === null) pushing(url);
   });
@@ -139,13 +139,15 @@ function ownRun(entries: { key: string }[], from: number) {
 }
 
 /**
- * Each address the page left for another of its own (a #fragment, a
- * pushState turned into a replacement): its scroll and history.state, for
- * Back to bring back (see restate). By address: the step itself is gone.
+ * Where the page was scrolled at each address it left for another of its own
+ * (a #fragment, a pushState turned into a replacement), for Back to bring
+ * back (see restate). By address: the step itself is gone. Its state is the
+ * page-world script's to keep: read here, Chromium's per-world cache of
+ * history.state would go stale for the page.
  */
-const left = new Map<string, { x: number; y: number; state: unknown }>();
+const left = new Map<string, { x: number; y: number }>();
 function remember() {
-  left.set(location.href, { x: scrollX, y: scrollY, state: history.state });
+  left.set(location.href, { x: scrollX, y: scrollY });
 }
 
 /**
@@ -163,17 +165,12 @@ function restate(url: string) {
   const here = { x: scrollX, y: scrollY };
   const saved = left.get(url);
   remember();
-  // A real fragment navigation, as a native step is: popstate, hashchange
-  // and :target all follow. To no #fragment: to an empty one, then the
-  // address without it.
   const hash = new URL(url).hash !== '';
-  location.replace(hash ? url : `${url}#`);
-  if (saved || !hash) {
-    try {
-      history.replaceState(saved?.state ?? null, '', url);
-    } catch {
-      history.replaceState(null, '', url); // state this world can't hand back
-    }
+  // The page-world script brings the page's state back with it. Without
+  // that script: a real fragment navigation, without the state.
+  if (window.dispatchEvent(new CustomEvent(RESTATE_EVENT, { detail: url, cancelable: true }))) {
+    location.replace(hash ? url : `${url}#`);
+    if (!hash) history.replaceState(null, '', url);
   }
   // Where the reader was at that address; an anchor with none saved stays
   // in view; otherwise the page doesn't move.

@@ -33,8 +33,16 @@
       // A lightbox with an address of its own, closed when popstate comes.
       const lightbox = document.getElementById('lightbox');
       window.popstates = 0;
-      document.getElementById('photo').onclick = () => { history.pushState({ photo: 3 }, '', '#photo3'); lightbox.hidden = false; };
-      addEventListener('popstate', () => { popstates++; lightbox.hidden = !location.hash.startsWith('#photo'); });
+      // Each click opens the next photo (3, then 4); drawn from the event's
+      // state alone, read in the handler, as a gallery would.
+      const showPhoto = (n) => { lightbox.hidden = !n; lightbox.dataset.photo = n ?? ''; };
+      document.getElementById('photo').onclick = () => {
+        const n = (history.state?.photo ?? 2) + 1;
+        history.pushState({ photo: n }, '', `#photo${n}`);
+        showPhoto(n);
+        window.stateRead = history.state; // the page reads its state after each step
+      };
+      addEventListener('popstate', (event) => { popstates++; window.poppedState = event.state; showPhoto(event.state?.photo); });
       addEventListener('popstate', (event) => {
         dialog.hidden = !event.state?.modal;
         dialog.dataset.depth = event.state?.modal ?? 0;

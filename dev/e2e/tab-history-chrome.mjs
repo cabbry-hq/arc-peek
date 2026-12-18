@@ -94,6 +94,19 @@ try {
   check('closed through popstate, its state back, scroll kept, no reload',
     !photo.open && photo.popstates > counted && photo.route === 'inbox' && photo.y === 120 && photo.loadedAt === before,
     JSON.stringify(photo));
+  // Photo 3, then photo 4, the page reading its state after each: Back
+  // shows photo 3, with its state in the popstate event itself; Back again
+  // closes it, with the page's state from before.
+  await step('photo 3', () => document.getElementById('photo').click(), '?q=arc#photo3', 300);
+  await step('photo 4', () => document.getElementById('photo').click(), '?q=arc#photo4', 300);
+  await step('Back to photo 3', () => document.getElementById('back').click(), '?q=arc#photo3', 600);
+  const three = await peeked().evaluate(() => ({ shown: document.getElementById('lightbox').dataset.photo, popped: poppedState, state: history.state }));
+  check('photo 3 shows, its state in the event and in history.state',
+    three.shown === '3' && three.popped?.photo === 3 && three.state?.photo === 3, JSON.stringify(three));
+  await step('Back again', () => document.getElementById('back').click(), '?q=arc', 600);
+  const closed = await peeked().evaluate(() => ({ open: !document.getElementById('lightbox').hidden, popped: poppedState, state: history.state }));
+  check('closed, the page’s own state back in the event',
+    !closed.open && closed.popped?.route === 'inbox' && closed.state?.route === 'inbox', JSON.stringify(closed));
   // The host page itself adds a step (a single-page app's route) while the
   // modal is up: Back closes the modal with a reload that leaves its state
   // behind, and the host's route stays.

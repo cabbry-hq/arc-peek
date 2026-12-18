@@ -97,6 +97,25 @@ try {
   assert.deepEqual(photo, { open: false, route: 'inbox', y: 120, loaded }, 'Back closed the photo in place');
   assert.equal(await where(), '?page=2');
 
+  // Photo 3, then 4: Back shows 3, its state in the popstate event itself.
+  for (const n of [3, 4]) {
+    await inside(() => document.getElementById('photo').click());
+    await sleep(300);
+    assert.equal(await where(), `?page=2#photo${n}`);
+  }
+  await inside(() => document.getElementById('back').click());
+  await sleep(900);
+  assert.deepEqual(
+    await inside(() => ({ shown: document.getElementById('lightbox').dataset.photo, popped: poppedState?.photo, state: history.state?.photo })),
+    { shown: '3', popped: 3, state: 3 }, 'Back to photo 3, with its state in the event',
+  );
+  await inside(() => document.getElementById('back').click());
+  await sleep(900);
+  assert.deepEqual(
+    await inside(() => ({ open: !document.getElementById('lightbox').hidden, popped: poppedState?.route })),
+    { open: false, popped: 'inbox' }, 'Back again closes it, the page’s state in the event',
+  );
+
   console.log(`PASS links, fragments, pushState and GET forms stay out of the tab's history (Navigation API: ${navigationApi})`);
 } finally {
   await ff.close();
