@@ -42,3 +42,54 @@ ICON=path/to/128.png node store/render.mjs   # promo tiles and store icon with a
 `capture.mjs` serves `demo/` over https with a throwaway certificate (the
 extension moves http peeks to https) and drives a headless Chromium with the
 extension loaded, at 1440×900 and twice the pixel density.
+
+## Demo videos
+
+The short loops on the Arc Peek page at cabbry.com/arc-peek, made the same way
+from the real extension on the demo pages. `video/record.mjs` drives each scene
+with real pointer and keyboard input and records the screen with CDP's
+screencast at 2x density, logging the pointer path and the time of every press,
+key and camera target. `video/render.mjs` then draws the finished video: the
+window with rounded corners and a soft shadow on a lavender background (dark
+for the dark site), a camera that eases in on each action and back out, a large
+cursor on the logged path with a press effect, and a key cap for Shift and Esc.
+
+| Scene | Page slot |
+| --- | --- |
+| `peek` | Hero, and the home page's Arc Peek panel |
+| `hold` | 01 Open |
+| `tiles` | 03 Float |
+| `same-site` | 04 Same site |
+| `resize` | 05 Resize |
+| `dark` | 06 Dark sites |
+| `settings` | 07 Settings |
+
+```sh
+pnpm build                             # the production build in .output/chrome-mv3
+(cd dev/e2e && pnpm install)           # Playwright, shared with the test suites
+node store/video/record.mjs            # raw frames + timeline -> store/video/raw/ (about 2 minutes)
+node store/video/record.mjs hold dark  # only some scenes
+node store/video/render.mjs            # -> store/video/out/ (a few minutes a scene)
+PREVIEW=1 node store/video/render.mjs tiles   # a quick MP4 only, to check timing
+```
+
+Each scene gives `<scene>.mp4` (H.264), `<scene>.webm` (VP9), `<scene>.webp`
+(the poster, its first frame) and `<scene>-sheet.png` (eight frames across it,
+for checking). The renderer steps the quality down until each file is under
+2 MB. Copy the first three into the site's `public/arc-peek/`.
+
+Notes:
+
+- The demo pages answer as `margin.example`, `fieldguide.example` and
+  `nightsky.example` (`--host-resolver-rules` maps them to the local server),
+  so a peek shows a site's name, and the article's links cross sites as they
+  would on the web.
+- Recording uses the GPU (`--use-angle=gl-egl`): software rendering paints the
+  blurred backdrop too slowly for 60 fps. `VIDEO_GPU=off` turns it off, or set
+  it to other Chromium flags. A busy machine drops frames too; the recorder
+  prints each scene's frame count and longest gap.
+- Each scene ends in the state it starts in and loops with a short crossfade;
+  Float can't, so it crossfades for longer. The peek scenes start with the
+  peek already open, which also makes a better poster.
+- `raw/`, `out/` and `.build/` are ignored: they're large and made again by the
+  scripts.
