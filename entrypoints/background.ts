@@ -77,6 +77,8 @@ const FIREFOX_ERRORS: Record<string, string> = {
   'Error code 2152398850': 'net::ERR_ABORTED',
   'Error code 2153381986': 'net::ERR_BLOCKED_BY_RESPONSE', // X-Frame-Options
   'Error code 2153381984': 'net::ERR_BLOCKED_BY_CSP', // CSP frame-ancestors
+  // NS_ERROR_CONTENT_BLOCKED: a content policy, the host page's frame-src among them.
+  'Error code 2153644038': 'net::ERR_BLOCKED_BY_CSP',
   'Error code 2152398879': 'net::ERR_TOO_MANY_REDIRECTS', // NS_ERROR_REDIRECT_LOOP
 };
 
@@ -123,6 +125,13 @@ const peekFrameKey = (tabId: number, frameId: number) =>
  */
 const directFrameKey = (tabId: number, frameId: number) =>
   `session:peek-direct:${tabId}:${frameId}` as const;
+/**
+ * The address a direct peek is about to load in a new frame, until that frame
+ * is recorded: its first frame in Chromium (see recordDirectFrame), and a new
+ * frame in place of one the host page refused a load to (PeekView.reframe).
+ */
+const directPendingKey = (tabId: number, peekId: string) =>
+  `session:peek-direct-pending:${tabId}:${peekId}` as const;
 /** Set once peek `peekId` has been loaded a second time after a refusal. */
 const retriedKey = (tabId: number, peekId: string) => `session:peek-retried:${tabId}:${peekId}` as const;
 /** The host peek `peekId` shows, for the service worker rules. */
@@ -178,6 +187,9 @@ export default defineBackground(() => {
     const { tabId, parentFrameId, timeStamp } = details;
     void inTab(tabId, async () => {
       if (await recordPeekPage(tabId, details.frameId, details.url)) return;
+      // A direct peek's first load is the site itself: record the frame, then
+      // treat it like any load in the peek.
+      await recordDirectFrame(tabId, details.frameId, parentFrameId, details.url);
       await reportLoading(tabId, details.frameId, true);
       // A navigation starting in a peek: a pending dismiss for an earlier abort
       // is stale (Firefox aborts each cross-origin frame once, then loads it again).
@@ -235,6 +247,19 @@ export default defineBackground(() => {
       const owner = await peekOfNavigation(tabId, details.frameId, details.parentFrameId);
       if (!owner) return;
       const { peek, slot } = owner;
+      // A direct peek's frame went on from a page it showed, and the host
+      // page's own frame-src refused that (see PeekView.reframe): load it in
+      // a new frame. A new frame refused at once (nothing committed in it)
+      // falls back below, so this can't go round.
+      if (
+        error === 'net::ERR_BLOCKED_BY_CSP' && isWebUrl(details.url)
+        && (await storage.getItem(directFrameKey(tabId, details.frameId)))
+        && (await storage.getItem(committedKey(tabId, slot)))
+      ) {
+        await storage.setItem(directPendingKey(tabId, peek.id), details.url);
+        if (await sendToTab(tabId, { type: 'peek:reframe', peekId: peek.id, url: details.url })) return;
+        await storage.removeItem(directPendingKey(tabId, peek.id));
+      }
       // Nothing committed: the peek's history forgets the step it expected.
       // An abort can be Firefox moving the load to another process: only if
       // no navigation started after it.
@@ -341,7 +366,14 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
     case 'peek:prepare':
       if (!fromTop || !isWebUrl(message.url)) return false;
       return inTab(tabId, async () => {
-        const ready = await allowFramingInTab(tabId, message.peekId, message.url);
+        // Decided here from the sender's own address, as the content script
+        // decides it (PeekView.direct): a page can't claim to be another site.
+        const direct = !!sender.url && isWebUrl(sender.url) && new URL(sender.url).origin === new URL(message.url).origin;
+        const ready = await allowFramingInTab(tabId, message.peekId, message.url, direct);
+        // Firefox: the peek page reports the frame (recordPeekPage).
+        if (ready && direct && !import.meta.env.FIREFOX) {
+          await storage.setItem(directPendingKey(tabId, message.peekId), message.url);
+        }
         if (message.restore) {
           const tiles = await savedTiles(tabId);
           const index = tiles.findIndex((tile) => tile.peekId === message.restore);
@@ -578,7 +610,7 @@ function recordedRuleIds(session: Record<string, unknown>) {
  * Resolves false if Chrome refused the rule: the peek then falls back instead
  * of showing a dead frame.
  */
-async function allowFramingInTab(tabId: number, peekId: string, url: string) {
+async function allowFramingInTab(tabId: number, peekId: string, url: string, direct: boolean) {
   const peeks = await openPeeks(tabId);
   const ready = await inTab(RULES_QUEUE, async () => {
     let id = peeks[peekId];
@@ -617,8 +649,14 @@ async function allowFramingInTab(tabId: number, peekId: string, url: string) {
               requestHeaders: [{ header: 'sec-fetch-dest', operation: 'set', value: 'document' }],
             },
             // Only frames the peek's own pages load (see allowInitiator):
-            // the tab's other frames keep their protection.
-            condition: { tabIds: [tabId], resourceTypes: ['sub_frame'], initiatorDomains: [EXTENSION_HOST] },
+            // the tab's other frames keep their protection. A direct peek's
+            // first load is started by the content script, which the browser
+            // credits to the host page: its site is covered from the start.
+            condition: {
+              tabIds: [tabId],
+              resourceTypes: ['sub_frame'],
+              initiatorDomains: direct ? [EXTENSION_HOST, new URL(url).hostname] : [EXTENSION_HOST],
+            },
           },
         ],
       });
@@ -749,6 +787,7 @@ async function releaseTab(tabId: number) {
     `peek-frame:${tabId}:`,
     `peek-started:${tabId}:`,
     `peek-direct:${tabId}:`,
+    `peek-direct-pending:${tabId}:`,
     `peek-retried:${tabId}:`,
     `peek-host:${tabId}:`,
     `peek-page:${tabId}:`,
@@ -771,7 +810,10 @@ async function releasePeek(tabId: number, peekId: string) {
     setTimeout(() => void dropOrphanRules(), 5000);
   }
   const all = await browser.storage.session.get(null);
-  const keys = [`peek-retried:${tabId}:${peekId}`, `peek-host:${tabId}:${peekId}`, `peek-page:${tabId}:${peekId}`];
+  const keys = [
+    `peek-retried:${tabId}:${peekId}`, `peek-host:${tabId}:${peekId}`, `peek-page:${tabId}:${peekId}`,
+    `peek-direct-pending:${tabId}:${peekId}`,
+  ];
   for (const [key, value] of Object.entries(all)) {
     // The peek's frames, and what was recorded under them (see peekOfNavigation).
     const frame = key.match(new RegExp(`^peek-(?:frame|direct):${tabId}:(\\d+)$`))?.[1];
@@ -886,7 +928,7 @@ async function framePeek(tabId: number, start: number) {
 /**
  * If `url` is the peek page of one of the tab's open peeks, remember which
  * frame it is in. A peek page that some other page embeds is not recorded. A
- * direct peek's frame moves on to the site, so it is recorded as that.
+ * direct peek's frame (Firefox) moves on to the site, so it is recorded as that.
  */
 async function recordPeekPage(tabId: number, frameId: number, url: string) {
   const wrapper = parsePeekPage(url);
@@ -894,10 +936,63 @@ async function recordPeekPage(tabId: number, frameId: number, url: string) {
   const { id, url: link, direct } = wrapper;
   // One frame per peek: the first. A page that learns the peek's address
   // (resource timing lists its frames' loads) can't load a second copy of it.
+  // A direct peek's new frame in place of its last (PeekView.reframe) only
+  // while the claim the background made for it lasts.
   const owner = await peekPageFrame(tabId, id);
-  if (owner != null && owner !== frameId) return false;
+  if (owner != null && owner !== frameId) {
+    if (!direct || !(await takeDirectClaim(tabId, id, link))) return false;
+    await forgetFrame(tabId, owner);
+  }
   await storage.setItem<PeekFrame>((direct ? directFrameKey : peekFrameKey)(tabId, frameId), { id, url: link });
   return true;
+}
+
+/**
+ * A direct peek (see PeekView.direct) has no peek page to tell us its frame:
+ * the content script points the frame at the site itself. The frame is the
+ * first child of the top page to start loading the address the peek
+ * announced (in peek:prepare, or for a new frame, see PeekView.reframe); the
+ * claim is used up then, and the frame it replaces is forgotten. Not the
+ * peek page's way: a page that navigates its own frame is held to the host
+ * page's frame-src, which GitHub, for one, sets without 'self'.
+ */
+async function recordDirectFrame(tabId: number, frameId: number, parentFrameId: number, url: string) {
+  if (parentFrameId !== 0 || !isWebUrl(url)) return;
+  if (await storage.getItem(directFrameKey(tabId, frameId))) return;
+  const all = await browser.storage.session.get(null);
+  for (const [key, link] of Object.entries(all)) {
+    const peekId = key.match(new RegExp(`^peek-direct-pending:${tabId}:(.+)$`))?.[1];
+    if (!peekId || typeof link !== 'string' || !(await takeDirectClaim(tabId, peekId, url))) continue;
+    if (!(await isOpen(tabId, peekId))) return;
+    // Only direct peeks make claims: a frame recorded for this one is the
+    // frame the new one replaces.
+    const old = await peekPageFrame(tabId, peekId);
+    if (old != null) await forgetFrame(tabId, old);
+    await storage.setItem<PeekFrame>(directFrameKey(tabId, frameId), { id: peekId, url: link });
+    return;
+  }
+}
+
+/** Uses up direct peek `peekId`'s claim on a new frame, if it is for `url` (see directPendingKey). */
+async function takeDirectClaim(tabId: number, peekId: string, url: string) {
+  const link = await storage.getItem<string>(directPendingKey(tabId, peekId));
+  if (!link || !sameDocument(link, url)) return false;
+  await storage.removeItem(directPendingKey(tabId, peekId));
+  return true;
+}
+
+/** A direct peek's frame that a new one has replaced. */
+async function forgetFrame(tabId: number, frameId: number) {
+  await browser.storage.session.remove([
+    `peek-direct:${tabId}:${frameId}`, `peek-committed:${tabId}:${frameId}`, `peek-started:${tabId}:${frameId}`,
+  ]);
+}
+
+/** Whether two addresses differ at most in their #fragment. */
+function sameDocument(a: string, b: string) {
+  const [x, y] = [new URL(a), new URL(b)];
+  x.hash = y.hash = '';
+  return x.href === y.href;
 }
 
 /** The frame recorded as peek `peekId`'s peek page (or direct frame), if any. */

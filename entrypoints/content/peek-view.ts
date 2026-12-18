@@ -89,9 +89,14 @@ export class PeekView {
    * A link to this page's own origin is shown in the peek's frame directly.
    * Through the peek page, the extension in between makes the frame a
    * cross-site context, so the site's SameSite cookies stay behind and
-   * logged-in apps (x.com) fail. The page's own CSP can't stop a frame of its
-   * own origin unless it leaves out 'self', and then the peek falls back like
-   * any refused page.
+   * logged-in apps (x.com) fail.
+   *
+   * Chromium: this script points the frame at the site itself. A load it
+   * starts skips the page's own frame-src, which GitHub sets without 'self';
+   * one the peek page started was refused there. Firefox: the peek page
+   * loads first and moves the frame on, as Firefox lets an extension page's
+   * load past the page's frame-src, but runs no header rule and reports no
+   * navigation start for a load this script starts.
    */
   readonly direct: boolean;
 
@@ -262,11 +267,13 @@ export class PeekView {
       this.options.onRefused(this);
       return;
     }
-    // A direct peek too: the peek page tells the background which frame is
-    // the peek's (Chrome has no other way for a content script to), then
-    // moves the frame on to the site.
+    // A direct peek in Chromium loads the site as the frame's first page: a
+    // later one would be a step in the tab's history. The background knows
+    // the frame by that load (peek:prepare announced it). Any other peek
+    // loads the peek page, which reports its own frame (and for a direct
+    // peek in Firefox, moves it on to the site).
     this.setLoading(true);
-    this.frame.src = peekPageUrl(this.url, this.id, surface, this.direct);
+    this.frame.src = this.direct && !import.meta.env.FIREFOX ? this.url : peekPageUrl(this.url, this.id, surface, this.direct);
     // Hand focus to the page unless the user has already moved it (Tab).
     const focused = ui.shadow.activeElement;
     if (this.tile.modal && (!focused || focused === firstFocus)) this.frame.focus();
@@ -394,6 +401,26 @@ export class PeekView {
   /** Loads the peek again from the start (see the background's retry). */
   reload() {
     if (!this.closing && this.frame?.src) this.frame.src = this.frame.src;
+  }
+
+  /**
+   * Loads `url` in a new frame in this one's place. A direct peek's host may
+   * forbid its own site in frames (GitHub's frame-src leaves out 'self'),
+   * and the browser holds every load a frame starts for itself, a link or
+   * the peek's own Back, to the host's rule. A new frame loaded the way the
+   * first one was (see direct) gets past it, and its first page is no step
+   * in the tab's history.
+   */
+  reframe(url: string) {
+    if (this.closing || !this.direct || !/^https?:\/\//i.test(url)) return;
+    const old = this.frame;
+    const focused = this.ui?.shadow.activeElement === old;
+    const next = old.cloneNode(false) as HTMLIFrameElement;
+    next.src = import.meta.env.FIREFOX ? peekPageUrl(url, this.id, null, true) : url;
+    old.replaceWith(next);
+    this.frame = next;
+    this.setLoading(true);
+    if (focused) next.focus();
   }
 
   /** False once the page has thrown our element out of the DOM. */
