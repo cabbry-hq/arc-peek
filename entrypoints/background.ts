@@ -57,6 +57,11 @@ const WORKER_RULE_IDS = { frameOptions: 2_147_483_000, csp: 2_147_483_001 } as c
 const WORKER_RULE_ID_SET = new Set<number>(Object.values(WORKER_RULE_IDS));
 /** How long a refused peek waits for the site's worker to refresh its copy. */
 const RETRY_AFTER_MS = 1500;
+/** How long a direct peek waits for another's claim on the same page (see peek:prepare). */
+const CLAIM_WAIT_MS = 3000;
+const CLAIM_POLL_MS = 50;
+/** peek:prepare's answer while it waits its turn. */
+const CLAIM_BUSY = Symbol('claim busy');
 
 /** After the first page has shown, only these errors mean "can't be embedded". */
 const BLOCKED_ERRORS = new Set([
@@ -250,11 +255,14 @@ export default defineBackground(() => {
       // A direct peek's frame went on from a page it showed, and the host
       // page's own frame-src refused that (see PeekView.reframe): load it in
       // a new frame. A new frame refused at once (nothing committed in it)
-      // falls back below, so this can't go round.
+      // falls back below, so this can't go round. Nor while another peek's
+      // claim on that page is pending: the two new frames couldn't be told
+      // apart (see peek:prepare), so this one falls back too.
       if (
         error === 'net::ERR_BLOCKED_BY_CSP' && isWebUrl(details.url)
         && (await storage.getItem(directFrameKey(tabId, details.frameId)))
         && (await storage.getItem(committedKey(tabId, slot)))
+        && !(await claimPending(tabId, details.url))
       ) {
         await storage.setItem(directPendingKey(tabId, peek.id), details.url);
         if (await sendToTab(tabId, { type: 'peek:reframe', peekId: peek.id, url: details.url })) return;
@@ -363,30 +371,39 @@ async function handleMessage(message: ToBackground, sender: Browser.runtime.Mess
         await saveTiles(tabId, tiles);
         return true;
       });
-    case 'peek:prepare':
+    case 'peek:prepare': {
       if (!fromTop || !isWebUrl(message.url)) return false;
-      return inTab(tabId, async () => {
-        // Decided here from the sender's own address, as the content script
-        // decides it (PeekView.direct): a page can't claim to be another site.
-        const direct = !!sender.url && isWebUrl(sender.url) && new URL(sender.url).origin === new URL(message.url).origin;
-        const ready = await allowFramingInTab(tabId, message.peekId, message.url, direct);
-        // Firefox: the peek page reports the frame (recordPeekPage).
-        if (ready && direct && !import.meta.env.FIREFOX) {
-          await storage.setItem(directPendingKey(tabId, message.peekId), message.url);
-        }
-        if (message.restore) {
-          const tiles = await savedTiles(tabId);
-          const index = tiles.findIndex((tile) => tile.peekId === message.restore);
-          if (index !== -1) {
-            // A failed restore has no open owner to clear its snapshot on close.
-            if (!ready) tiles.splice(index, 1);
-            // The restored tile takes over the snapshot its last document's tile left.
-            else tiles[index] = { ...tiles[index]!, peekId: message.peekId };
-            await saveTiles(tabId, tiles);
+      // Decided here from the sender's own address, as the content script
+      // decides it (PeekView.direct): a page can't claim to be another site.
+      const direct = !!sender.url && isWebUrl(sender.url) && new URL(sender.url).origin === new URL(message.url).origin;
+      // Chromium knows a direct peek's frame only by the address its first
+      // load asks for (recordDirectFrame), so two claims on one page (two
+      // restored tiles of it) can't be told apart: wait for the other's frame.
+      // Checked in the same task that makes the claim, and for a while only.
+      const claims = direct && !import.meta.env.FIREFOX;
+      for (let waited = 0; ; waited += CLAIM_POLL_MS) {
+        const result = await inTab(tabId, async () => {
+          if (claims && waited < CLAIM_WAIT_MS && (await claimPending(tabId, message.url))) return CLAIM_BUSY;
+          const ready = await allowFramingInTab(tabId, message.peekId, message.url, direct);
+          // Firefox: the peek page reports the frame (recordPeekPage).
+          if (ready && claims) await storage.setItem(directPendingKey(tabId, message.peekId), message.url);
+          if (message.restore) {
+            const tiles = await savedTiles(tabId);
+            const index = tiles.findIndex((tile) => tile.peekId === message.restore);
+            if (index !== -1) {
+              // A failed restore has no open owner to clear its snapshot on close.
+              if (!ready) tiles.splice(index, 1);
+              // The restored tile takes over the snapshot its last document's tile left.
+              else tiles[index] = { ...tiles[index]!, peekId: message.peekId };
+              await saveTiles(tabId, tiles);
+            }
           }
-        }
-        return ready;
-      });
+          return ready;
+        });
+        if (result !== CLAIM_BUSY) return result;
+        await new Promise((resolve) => setTimeout(resolve, CLAIM_POLL_MS));
+      }
+    }
     case 'peek:release':
       if (!fromTop) return false;
       return inTab(tabId, async () => {
@@ -974,6 +991,12 @@ async function recordDirectFrame(tabId: number, frameId: number, parentFrameId: 
 }
 
 /** Uses up direct peek `peekId`'s claim on a new frame, if it is for `url` (see directPendingKey). */
+/** Whether some peek of the tab has a claim on the page `url` (see recordDirectFrame). */
+async function claimPending(tabId: number, url: string) {
+  const all = await browser.storage.session.get(null);
+  return Object.entries(all).some(([key, link]) =>
+    key.startsWith(`peek-direct-pending:${tabId}:`) && typeof link === 'string' && sameDocument(link, url));
+}
 async function takeDirectClaim(tabId: number, peekId: string, url: string) {
   const link = await storage.getItem<string>(directPendingKey(tabId, peekId));
   if (!link || !sameDocument(link, url)) return false;
