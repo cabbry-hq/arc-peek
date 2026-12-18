@@ -82,6 +82,21 @@ try {
   assert.equal(await where(), '?page=2', 'on the same page');
   assert(await page(() => location.pathname === '/corners.html'), 'and the host page stayed');
 
+  // A lightbox with its own address (pushState to #photo3) on a scrolled page
+  // with a state of its own: Back closes it through popstate, brings the
+  // state back and leaves the scroll alone, without a reload.
+  const loaded = await inside(() => { history.replaceState({ route: 'inbox' }, ''); scrollTo(0, 120); return performance.timeOrigin; });
+  await inside(() => document.getElementById('photo').click());
+  await sleep(400);
+  assert.equal(await where(), '?page=2#photo3', 'the photo opened');
+  await inside(() => document.getElementById('back').click());
+  await sleep(900);
+  const photo = await inside(() => ({
+    open: !document.getElementById('lightbox').hidden, route: history.state?.route, y: scrollY, loaded: performance.timeOrigin,
+  }));
+  assert.deepEqual(photo, { open: false, route: 'inbox', y: 120, loaded }, 'Back closed the photo in place');
+  assert.equal(await where(), '?page=2');
+
   console.log(`PASS links, fragments, pushState and GET forms stay out of the tab's history (Navigation API: ${navigationApi})`);
 } finally {
   await ff.close();

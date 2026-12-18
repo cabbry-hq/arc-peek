@@ -11,6 +11,8 @@
     <p><a id="next" href="?page=2">Next page</a> · <a id="jump" href="#far">Jump down</a> · <button id="spa" type="button">pushState</button> · <a id="routed" href="?routed=1">Routed by the page</a> · <button id="back" type="button">history.back()</button></p>
     <p><button id="modal" type="button">Open a modal (pushState, same URL)</button></p>
     <div id="dialog" hidden>A modal <button id="close" type="button">Close (history.back)</button></div>
+    <p><button id="photo" type="button">Open a photo (pushState to #photo3)</button></p>
+    <div id="lightbox" hidden>Photo 3</div>
     <form id="search" action=""><input name="q" value="arc" /><button>Search (GET)</button></form>
     <p id="far">Far down</p>
     <script>
@@ -28,6 +30,11 @@
       };
       if (history.state?.modal) { dialog.hidden = false; dialog.dataset.depth = history.state.modal; }
       document.getElementById('close').onclick = () => history.back();
+      // A lightbox with an address of its own, closed when popstate comes.
+      const lightbox = document.getElementById('lightbox');
+      window.popstates = 0;
+      document.getElementById('photo').onclick = () => { history.pushState({ photo: 3 }, '', '#photo3'); lightbox.hidden = false; };
+      addEventListener('popstate', () => { popstates++; lightbox.hidden = !location.hash.startsWith('#photo'); });
       addEventListener('popstate', (event) => {
         dialog.hidden = !event.state?.modal;
         dialog.dataset.depth = event.state?.modal ?? 0;

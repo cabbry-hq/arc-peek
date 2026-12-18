@@ -80,6 +80,20 @@ try {
   await step('Back from the fragment', () => document.getElementById('back').click(), '?q=arc', 600);
   const after = await peeked().evaluate(() => ({ loadedAt, y: scrollY, typed: document.querySelector('#search input').value }));
   check('the same document, scrolled back, typing kept', after.loadedAt === before && after.y === 0 && after.typed === 'typed', JSON.stringify(after));
+  // A lightbox with its own address (pushState to #photo3), on a page
+  // scrolled down with a state of its own: Back closes it through popstate,
+  // brings that state back and leaves the scroll alone.
+  await peeked().evaluate(() => { history.replaceState({ route: 'inbox' }, ''); scrollTo(0, 120); });
+  const counted = await peeked().evaluate(() => popstates);
+  await step('a photo opens', () => document.getElementById('photo').click(), '?q=arc#photo3', 400);
+  await peeked().evaluate(() => scrollTo(0, 120));
+  await step('Back from the photo', () => document.getElementById('back').click(), '?q=arc', 600);
+  const photo = await peeked().evaluate(() => ({
+    open: !document.getElementById('lightbox').hidden, popstates, route: history.state?.route, y: scrollY, loadedAt,
+  }));
+  check('closed through popstate, its state back, scroll kept, no reload',
+    !photo.open && photo.popstates > counted && photo.route === 'inbox' && photo.y === 120 && photo.loadedAt === before,
+    JSON.stringify(photo));
   // The host page itself adds a step (a single-page app's route) while the
   // modal is up: Back closes the modal with a reload that leaves its state
   // behind, and the host's route stays.

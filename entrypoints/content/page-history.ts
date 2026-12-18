@@ -75,6 +75,8 @@ function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string | 
   void sendToBackground({ type: 'peek:page-world' }).catch(() => {});
   ctx.addEventListener(window, PUSH_EVENT as keyof WindowEventMap, (event) => {
     const url = (event as CustomEvent<unknown>).detail;
+    // Before the page's replaceState overwrites this address's state.
+    if (typeof url === 'string') remember();
     if (typeof url === 'string' || url === null) pushing(url);
   });
   ctx.addEventListener(window, TRAVERSE_EVENT as keyof WindowEventMap, (event) => {
@@ -93,8 +95,7 @@ function keepOutOfTabHistory(ctx: ContentScriptContext, pushing: (url: string | 
     // A fragment jump is redone at once, so the page reads the new hash
     // straight after setting it, as it would have.
     if (nav.hashChange) {
-      // Where the reader was, for Back to bring them to (see restate).
-      scrolls.set(location.href, { x: scrollX, y: scrollY });
+      remember();
       replace(url);
     }
     // Once this event's dispatch, and with it the cancelled navigation, is over.
@@ -137,8 +138,15 @@ function ownRun(entries: { key: string }[], from: number) {
   return next !== undefined && next - 1 === history.length;
 }
 
-/** Where the page was scrolled when it left each address for a #fragment of its own. */
-const scrolls = new Map<string, { x: number; y: number }>();
+/**
+ * Each address the page left for another of its own (a #fragment, a
+ * pushState turned into a replacement): its scroll and history.state, for
+ * Back to bring back (see restate). By address: the step itself is gone.
+ */
+const left = new Map<string, { x: number; y: number; state: unknown }>();
+function remember() {
+  left.set(location.href, { x: scrollX, y: scrollY, state: history.state });
+}
 
 /**
  * A step to the document showing now. The same address (a modal's entry):
@@ -152,22 +160,25 @@ function restate(url: string) {
     location.reload();
     return;
   }
-  const from = location.href;
-  const saved = scrolls.get(url);
-  scrolls.set(from, { x: scrollX, y: scrollY });
-  if (new URL(url).hash) {
-    location.replace(url); // a fragment navigation: hashchange, the anchor in view
-  } else {
+  const here = { x: scrollX, y: scrollY };
+  const saved = left.get(url);
+  remember();
+  // A real fragment navigation, as a native step is: popstate, hashchange
+  // and :target all follow. To no #fragment: to an empty one, then the
+  // address without it.
+  const hash = new URL(url).hash !== '';
+  location.replace(hash ? url : `${url}#`);
+  if (saved || !hash) {
     try {
-      history.replaceState(history.state, '', url);
+      history.replaceState(saved?.state ?? null, '', url);
     } catch {
-      location.replace(url); // state this world can't hand back: load it
-      return;
+      history.replaceState(null, '', url); // state this world can't hand back
     }
-    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: from, newURL: url }));
   }
-  if (saved) window.scrollTo(saved.x, saved.y);
-  else if (!new URL(url).hash) window.scrollTo(0, 0);
+  // Where the reader was at that address; an anchor with none saved stays
+  // in view; otherwise the page doesn't move.
+  const to = saved ?? (hash ? undefined : here);
+  if (to) window.scrollTo(to.x, to.y);
 }
 
 function withoutHash(url: string) {
