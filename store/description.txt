@@ -8,14 +8,19 @@ Ways to open a peek
 
 In the peek
 • Drag the edges to resize it. The size is remembered.
-• Links you click inside the peek open in the peek.
+• Links you click inside the peek open in the peek, with Back and Forward of its own. The tab's Back button stays as it was.
 • Open the page in a new tab or in its own window from the buttons at the top.
+
+Floating peeks
+• Float a peek and keep using the page behind it. Drag it anywhere, resize it, or snap it to a corner.
+• Shrink it to a thumbnail; click the thumbnail to bring it back where it was.
+• Up to four float at once, and they come back after the page reloads.
 
 Settings
 Click the toolbar icon to choose how peeks open, how long a hold takes and what it looks like, the size of the peek, the animation (slide up, or grow out of the link) and the background behind it (blur, dim or none).
 
 Sites that can't be shown in a peek
-Most sites load in the peek. A few still refuse, such as some sign-in and banking pages. Those open in a small window instead, or show a message if you prefer.
+Most sites load in the peek. A few still refuse, such as some sign-in and banking pages. Those open in a small window instead, in split view beside the tab, or show a message, as you prefer.
 
 Privacy
 Arc Peek has no account, no analytics and no tracking. Your settings sync through Chrome. To stop a dark site flashing white when it opens, Arc Peek remembers the background colour of sites you've peeked, on your device only and never from incognito windows. Nothing is sent anywhere.

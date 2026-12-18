@@ -106,6 +106,13 @@ export function patchPageHistory(pushEvent: string, traverseEvent: string, repla
       if (!hash) replaceState.call(history, null, '', url);
       return;
     }
+    // A state was saved there (any page that keeps one, as many frameworks
+    // do): back first, then one popstate carrying it. A real fragment
+    // navigation would fire a popstate with null before it, which listeners
+    // registered before this patch can't be kept from.
+    // Known limits: CSS :target keeps the element it had; and states are
+    // kept by address, so an address visited twice brings back the later
+    // one's state (as for scroll positions in the content script).
     replaceState.call(history, saved, '', url);
     window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
     if (new URL(from).hash !== new URL(url).hash) {

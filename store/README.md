@@ -9,7 +9,7 @@ appears.
 | `out/screenshot-1-peek.png` | 1280×800 | Screenshot 1: a peek open over an article |
 | `out/screenshot-2-hold.png` | 1280×800 | Screenshot 2: click and hold, with the ring magnified |
 | `out/screenshot-3-dark.png` | 1280×800 | Screenshot 3: the frame on a dark site |
-| `out/screenshot-4-resize.png` | 1280×800 | Screenshot 4: resizing by the edges |
+| `out/screenshot-4-tiles.png` | 1280×800 | Screenshot 4: a floating peek beside the page, another as a thumbnail |
 | `out/screenshot-5-settings.png` | 1280×800 | Screenshot 5: the settings page, light and dark |
 | `out/promo-small-440x280.png` | 440×280 | Small promo tile |
 | `out/promo-marquee-1400x560.png` | 1400×560 | Marquee promo tile |
@@ -33,6 +33,7 @@ use one, copy it over `public/icon/128.png`.
 pnpm build                       # the production build in .output/chrome-mv3
 (cd dev/e2e && pnpm install)     # Playwright, shared with the test suites
 node store/capture.mjs           # raw screens -> store/raw/ (about a minute)
+ONLY=tiles node store/capture.mjs  # one capture: hero, hold, tiles, dark or settings
 node store/render.mjs            # layouts -> store/out/
 node store/render.mjs hold       # only the images whose name contains "hold"
 ICON=path/to/128.png node store/render.mjs   # promo tiles and store icon with another icon

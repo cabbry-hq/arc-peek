@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hypertext · Field Guide to Computing</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face { font-family: 'Geist'; src: url('fonts/geist.woff2') format('woff2'); font-weight: 100 900; }
+:root { color-scheme: light; --ink: #15171c; --muted: #5e6470; --rule: #e4e7ec; --blue: #2456d6; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.6 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.top { display: flex; align-items: center; gap: 14px; padding: 16px 40px; border-bottom: 1px solid var(--rule); }
+.logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, #2456d6, #18a0a8); }
+.top strong { font-weight: 650; letter-spacing: -0.01em; }
+.top .search { margin-left: auto; width: 300px; height: 36px; border: 1px solid var(--rule); border-radius: 10px; padding: 0 12px; display: flex; align-items: center; color: #9aa0ab; font-size: 14px; }
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 56px; max-width: 1080px; margin: 0 auto; padding: 44px 40px 80px; }
+.crumbs { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+h1 { margin: 0 0 6px; font-size: 44px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 700; }
+.sub { margin: 0 0 28px; color: var(--muted); font-size: 18px; }
+h2 { margin: 34px 0 8px; font-size: 21px; letter-spacing: -0.01em; }
+p { margin: 0 0 16px; }
+a { color: var(--blue); text-decoration: none; }
+aside { border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; align-self: start; }
+.plate { height: 170px; background: #f2f4f8; display: grid; place-items: center; }
+dl { margin: 0; padding: 16px 20px 18px; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 14px; }
+dt { color: var(--muted); }
+dd { margin: 0; font-weight: 500; }
+.timeline { list-style: none; padding: 0; margin: 8px 0 0; border-left: 2px solid var(--rule); }
+.timeline li { position: relative; padding: 0 0 14px 22px; }
+.timeline li::before { content: ''; position: absolute; left: -7px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--blue); }
+.timeline b { display: inline-block; min-width: 52px; }
+</style>
+</head>
+<body>
+<div class="top"><span class="logo"></span><strong>Field Guide to Computing</strong><span class="search">Search the guide</span></div>
+<div class="wrap">
+  <article>
+    <p class="crumbs">Ideas · Documents</p>
+    <h1>Hypertext</h1>
+    <p class="sub">Text that links to other text, named in 1965</p>
+    <p>Ted Nelson coined the word in a paper for the Association for Computing Machinery in 1965. He meant writing that branches: a reader follows a link to another passage and can always see where it came from.</p>
+    <p>Nelson's own design, <a href="#">Project Xanadu</a>, kept links running both ways and showed the source beside the destination, the same idea Bush had called an <a href="#">associative trail</a>.</p>
+    <h2>Two-way links</h2>
+    <p>Most links today run one way: the page you are reading is replaced by the page it points to. Nelson argued for links that could be seen from both ends, so a reader never loses their place.</p>
+    <ul class="timeline">
+      <li><b>1965</b> Nelson names hypertext</li>
+      <li><b>1967</b> Hypertext Editing System at Brown</li>
+      <li><b>1987</b> HyperCard ships with every Mac</li>
+      <li><b>1991</b> The first website goes online</li>
+    </ul>
+  </article>
+  <aside>
+    <div class="plate">
+      <svg width="190" height="120" viewBox="0 0 190 120" fill="none" aria-hidden="true">
+        <rect x="14" y="14" width="70" height="92" rx="5" fill="#fff" stroke="#9fb0d4" stroke-width="2"/>
+        <rect x="106" y="14" width="70" height="92" rx="5" fill="#fff" stroke="#9fb0d4" stroke-width="2"/>
+        <path d="M24 30h48M24 40h40M24 50h46M24 60h34M116 30h48M116 40h36M116 50h44M116 60h30" stroke="#c3cde2" stroke-width="3" stroke-linecap="round"/>
+        <path d="M66 50 C 88 50, 96 40, 116 40" stroke="#2456d6" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="66" cy="50" r="4" fill="#2456d6"/><circle cx="116" cy="40" r="4" fill="#2456d6"/>
+      </svg>
+    </div>
+    <dl>
+      <dt>Named</dt><dd>1965</dd>
+      <dt>By</dt><dd>Ted Nelson</dd>
+      <dt>Project</dt><dd>Xanadu</dd>
+      <dt>Links</dt><dd>Both ways</dd>
+    </dl>
+  </aside>
+</div>
+</body>
+</html>
