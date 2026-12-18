@@ -1,4 +1,4 @@
-import { sendToBackground } from '@/utils/messages';
+import { sendToBackground, type ToPeekPage } from '@/utils/messages';
 
 /**
  * The peek page sits between the website the user is reading and the site
@@ -15,11 +15,37 @@ const url = params.get('u');
 const surface = params.get('bg');
 if (surface && CSS.supports('color', surface)) document.documentElement.style.setProperty('--surface', surface);
 
-// A direct peek (see PeekView.direct) only needs this page to load: the peek
-// then points this frame at the site itself.
+// A direct peek (see PeekView.direct) only needs this page to load, so the
+// background learns which frame is the peek's (its id stays with the frame).
+// Then the frame moves on to the site, as a replacement: a step of its own
+// would stay in the tab's history.
 const direct = params.get('direct') === '1';
 
-if (url && /^https?:\/\//i.test(url) && !direct) {
+// Pages can load this page too, with a query string of their own; while a
+// peek is open, what it loads would skip the site's protection against being
+// framed. Only the frame the background recorded for an open peek goes on.
+if (url && /^https?:\/\//i.test(url)) {
+  void sendToBackground<boolean>({ type: 'peek:verify' }).catch(() => false).then((verified) => {
+    if (!verified) return;
+    if (direct) location.replace(url);
+    else showSite(url);
+  });
+}
+
+function showSite(url: string) {
+  const frame = frameSite(url);
+  // Back and Forward to a page the peek showed before (see peek:control).
+  // Only once verified: a copy of this page some site embeds never listens.
+  const peekId = params.get('id');
+  browser.runtime.onMessage.addListener((message: ToPeekPage, _sender, sendResponse) => {
+    if (message?.type !== 'peek:replace-site' || message.peekId !== peekId) return;
+    if (!/^https?:\/\//i.test(message.url) || !frame.contentWindow) return;
+    frame.contentWindow.location.replace(message.url);
+    sendResponse(true);
+  });
+}
+
+function frameSite(url: string) {
   const frame = document.createElement('iframe');
   frame.allow = 'fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture';
   // In Firefox, this page's origin (moz-extension://<a random id per install>)
@@ -36,9 +62,6 @@ if (url && /^https?:\/\//i.test(url) && !direct) {
     // to fall back if nothing has shown by then.
     setTimeout(() => void sendToBackground({ type: 'peek:upgrade-timeout' }), HTTP_UPGRADE_TIMEOUT_MS);
   }
-  frame.addEventListener('load', () => document.querySelector('.progress')?.classList.add('done'), {
-    once: true,
-  });
   document.body.append(frame);
   // Hand keyboard focus to the previewed page once it exists, unless the user
   // has moved it. Until then focus stays here, where the Escape handler below
@@ -46,6 +69,17 @@ if (url && /^https?:\/\//i.test(url) && !direct) {
   frame.addEventListener('load', () => {
     if (document.hasFocus() && document.activeElement === document.body) frame.focus();
   }, { once: true });
+  // Focus that reaches this page (a tile brought to the front focuses its
+  // frame) goes on to the site: keys belong there. This page may still list
+  // the frame as its active element from before; focus() alone then does
+  // nothing, so the frame is blurred first. A task later: during the focus
+  // event, Chromium drops focus moved into another process's frame.
+  window.addEventListener('focus', () => setTimeout(() => {
+    if (!frame.isConnected || !document.hasFocus()) return;
+    if (document.activeElement === frame) frame.blur();
+    frame.focus();
+  }));
+  return frame;
 }
 
 // Focus is here before the previewed page loads, or if it has no content script.

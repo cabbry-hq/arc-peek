@@ -21,11 +21,11 @@ const TARGETS = [
 /** Where to read the frame, the close button's fill (beside its icon) and the sheet. */
 function points(vw) {
   // Default size (88% x 94% of 1400 x 900), centred: see .stage in content/style.css.
-  const w = Math.min(0.88 * vw, vw - 128);
+  const w = Math.min(0.88 * vw, vw - 40);
   const left = Math.round((vw - w) / 2);
   const right = Math.round(left + w);
   const top = 27;
-  return { frame: [left - 4, 450], button: [right + 8 + 14 + 18 + 13, top + 48 + 18], sheet: [left + 60, 300] };
+  return { frame: [left - 4, 450], button: [right - 5, top + 18], sheet: [left + 60, 300] };
 }
 let POINTS;
 

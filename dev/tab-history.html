@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: tab history</title>
+    <style>body { margin: 0; padding: 24px; font: 18px/1.6 system-ui, sans-serif; } #far { margin-top: 2000px; }</style>
+  </head>
+  <body>
+    <h1>Tab history</h1>
+    <p>Peeked, every step here should stay out of the tab's own Back button.</p>
+    <p><a id="next" href="?page=2">Next page</a> · <a id="jump" href="#far">Jump down</a> · <button id="spa" type="button">pushState</button> · <a id="routed" href="?routed=1">Routed by the page</a> · <button id="back" type="button">history.back()</button></p>
+    <p><button id="modal" type="button">Open a modal (pushState, same URL)</button></p>
+    <div id="dialog" hidden>A modal <button id="close" type="button">Close (history.back)</button></div>
+    <p><button id="photo" type="button">Open a photo (pushState to #photo3)</button></p>
+    <div id="lightbox" hidden>Photo 3</div>
+    <form id="search" action=""><input name="q" value="arc" /><button>Search (GET)</button></form>
+    <p id="far">Far down</p>
+    <script>
+      document.getElementById('spa').onclick = () => history.pushState({ spa: true }, '', '?route=spa');
+      document.getElementById('back').onclick = () => history.back();
+      // A modal that is a history entry of its own: Back closes it.
+      const dialog = document.getElementById('dialog');
+      // Each click is one more step (a modal over a modal); drawn from state,
+      // on load too.
+      document.getElementById('modal').onclick = () => {
+        const depth = (history.state?.modal ?? 0) + 1;
+        history.pushState({ modal: depth }, '');
+        dialog.hidden = false;
+        dialog.dataset.depth = depth;
+      };
+      if (history.state?.modal) { dialog.hidden = false; dialog.dataset.depth = history.state.modal; }
+      document.getElementById('close').onclick = () => history.back();
+      // A lightbox with an address of its own, closed when popstate comes.
+      const lightbox = document.getElementById('lightbox');
+      window.popstates = 0;
+      // Each click opens the next photo (3, then 4); drawn from the event's
+      // state alone, read in the handler, as a gallery would.
+      const showPhoto = (n) => { lightbox.hidden = !n; lightbox.dataset.photo = n ?? ''; };
+      document.getElementById('photo').onclick = () => {
+        const n = (history.state?.photo ?? 2) + 1;
+        history.pushState({ photo: n }, '', `#photo${n}`);
+        showPhoto(n);
+        window.stateRead = history.state; // the page reads its state after each step
+      };
+      addEventListener('popstate', (event) => { popstates++; window.poppedState = event.state; showPhoto(event.state?.photo); });
+      addEventListener('popstate', (event) => {
+        dialog.hidden = !event.state?.modal;
+        dialog.dataset.depth = event.state?.modal ?? 0;
+      });
+      // A page that routes links itself with the Navigation API.
+      window.loadedAt = performance.timeOrigin;
+      window.interceptErrors = [];
+      window.navigation?.addEventListener('navigate', (event) => {
+        if (!event.canIntercept || !new URL(event.destination.url).searchParams.has('routed')) return;
+        try {
+          event.intercept({ handler: async () => { document.body.dataset.routed = '1'; } });
+        } catch (error) {
+          interceptErrors.push(String(error));
+        }
+      });
+    </script>
+  </body>
+</html>

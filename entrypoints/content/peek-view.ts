@@ -1,23 +1,55 @@
 import { createShadowRootUi, type ContentScriptContext } from '#imports';
-import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground } from '@/utils/messages';
+import { DIRECT_PEEK_ATTR, peekPageUrl, sendToBackground, type PageAction, type PageState, type SavedTile } from '@/utils/messages';
 import { SIZE_LIMITS, updateSettings, type Settings } from '@/utils/settings';
 import { surfaceFor } from '@/utils/surfaces';
+import { PeekHistory } from './peek-history';
+import { FloatingTile, type TileLayout } from './floating-tile';
+import { MENU_ICONS, PeekMenu } from './peek-menu';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
-  close:
-    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>',
-  newTab:
-    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z"/></svg>',
-  window:
-    '<svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H160v400Z"/></svg>',
+  back: 'M15 4.5 7.5 12l7.5 7.5',
+  forward: 'M9 4.5 16.5 12 9 19.5',
+  /** Material Symbols refresh, Apache 2.0 (public/material-symbols.txt). */
+  reload: 'M480-160q-134 0-227-93t-93-227q0-134 93-227t227-93q69 0 132 28.5T720-690v-110h80v280H520v-80h168q-32-56-87.5-88T480-720q-100 0-170 70t-70 170q0 100 70 170t170 70q77 0 139-44t87-116h84q-28 106-114 173t-196 67Z',
+  stop: 'M6 6l12 12M18 6 6 18',
+  /** Sheet: a small window lifting into the top-right corner. */
+  float: 'M10 19H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3M21 14v2a3 3 0 0 1-3 3h-4M15 4h4a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  /** Sheet: a box with an arrow leaving it, as for any link that opens a tab. */
+  tab: 'M10 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-3M14 4h6v6M20 4l-9 9',
+  /** Tile: arrows pointing in. */
+  shrink: 'M4 4l6 6M10 5v5H5M20 20l-6-6M14 19v-5h5',
+  /** Tile: a scan frame, corners only, open in the middle of each side. */
+  expand: 'M9 4H6a2 2 0 0 0-2 2v3M20 9V6a2 2 0 0 0-2-2h-3M4 15v3a2 2 0 0 0 2 2h3M15 20h3a2 2 0 0 0 2-2v-3',
+  close: 'M6 6l12 12M18 6 6 18',
 };
+type Icon = keyof typeof ICONS;
+
+/** The two buttons that change with the mode: what they do, and how they look. */
+const MODE_ACTIONS = {
+  minimize: {
+    sheet: { icon: 'float', label: 'Float in a corner' },
+    tile: { icon: 'shrink', label: 'Shrink to thumbnail' },
+  },
+  maximize: {
+    sheet: { icon: 'tab', label: 'Open in new tab' },
+    tile: { icon: 'expand', label: 'Back to full size' },
+  },
+} satisfies Record<string, Record<'sheet' | 'tile', { icon: Icon; label: string }>>;
+
+function control(action: string, label: string, icon = action as Icon) {
+  return `<button type="button" class="icon" data-action="${action}" title="${label}" aria-label="${label}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[icon]}"/></svg>
+  </button>`;
+}
 
 /** iOS drawer curve: fast start, long soft landing. For the sheet coming in. */
 const EASE_DRAWER = 'cubic-bezier(0.32, 0.72, 0, 1)';
 /** Strong ease-out, for fades and for leaving: responsive from the first frame. */
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const OPEN_MS = 460;
+/** Longest the loading bar runs without word that the page finished. */
+const LOADING_CAP_MS = 20_000;
 /** Fraction of the open after which the backdrop starts to blur. */
 const BLUR_AT = 0.55;
 /** "Grow" starts about as wide as the link, within these bounds of the sheet's size. */
@@ -36,8 +68,16 @@ interface PeekViewOptions {
   originRect: DOMRect | null;
   /** Opened from the keyboard: appear at once, no animation. */
   instant?: boolean;
+  /** A tile saved by the tab's last document, to reopen as it was. */
+  restore?: SavedTile;
   settings: Settings;
+  /** Shared by the tab's tiles, to keep out of each other's way. */
+  layout: TileLayout;
+  /** The peek became a modal sheet (true) or a floating tile (false). */
+  onModal: (view: PeekView, modal: boolean) => void;
   onClosed: (view: PeekView) => void;
+  /** The user reached for this tile: move it to the front. False if it already was. */
+  toFront: (view: PeekView) => boolean;
   /** The header rule couldn't be installed: the page would refuse to show. */
   onRefused: (view: PeekView) => void;
 }
@@ -57,19 +97,28 @@ export class PeekView {
 
   private ui?: Awaited<ReturnType<typeof createShadowRootUi<void>>>;
   private dialog!: HTMLDialogElement;
+  private tile!: FloatingTile;
+  private menu!: PeekMenu;
   private stage!: HTMLElement;
   private frame!: HTMLIFrameElement;
+  private address!: HTMLInputElement;
+  private currentUrl: string;
+  private readonly history: PeekHistory;
+  private saved = false;
   private closing: Promise<void> | null = null;
   private settings: Settings;
   /** Set when the site refused; the buttons then open that page, not the original link. */
   private blockedUrl: string | null = null;
   /** Ends the resize in progress, if any. */
   private resizing: AbortController | null = null;
+  private loadingCap?: ReturnType<typeof setTimeout>;
   /** What this site painted last time, read while the shadow root is built. */
   private readonly surface: Promise<string | null>;
 
   constructor(private readonly options: PeekViewOptions) {
-    this.url = options.url;
+    this.currentUrl = this.url = options.url;
+    this.history = new PeekHistory(options.restore?.history);
+    this.saved = !!options.restore;
     this.direct = URL.canParse(options.url) && new URL(options.url).origin === location.origin;
     this.settings = options.settings;
     this.surface = surfaceFor(options.url).catch(() => null);
@@ -91,8 +140,10 @@ export class PeekView {
       onMount: (container) => {
         container.innerHTML = `
           <dialog class="peek" aria-label="Peek">
+            <button type="button" class="thumbnail" aria-label="Restore floating peek" title="Restore peek or drag to another corner"></button>
             <div class="stage">
               <div class="panel">
+                <div class="loading" aria-hidden="true"></div>
                 <iframe class="frame" ${this.direct ? DIRECT_PEEK_ATTR : ''}
                   allow="fullscreen; autoplay; clipboard-write; encrypted-media; picture-in-picture"></iframe>
                 <div class="blocked" role="alert" hidden>
@@ -108,10 +159,29 @@ export class PeekView {
               <div class="handle handle-right" data-edge="right"></div>
               <div class="handle handle-bottom" data-edge="bottom"></div>
               <div class="handle handle-corner" data-edge="corner"></div>
-              <div class="actions">
-                <button type="button" class="icon" data-action="close" title="Close peek (Esc)" aria-label="Close peek">${ICONS.close}</button>
-                <button type="button" class="icon" data-action="tab" title="Open in a new tab" aria-label="Open in a new tab">${ICONS.newTab}</button>
-                <button type="button" class="icon" data-action="window" title="Open in a window" aria-label="Open in a window">${ICONS.window}</button>
+              <div class="handle handle-bottom-left" data-edge="bottom-left"></div>
+              <div class="actions" role="group" aria-label="Peek controls">
+                <button type="button" class="grip" title="Drag to move" aria-label="Move peek with arrows, resize with Alt and arrows, minimize with Enter"></button>
+                ${control('back', 'Back')}
+                ${control('forward', 'Forward')}
+                <div class="address">
+                  <button type="button" class="icon reload" data-action="reload" title="Reload" aria-label="Reload">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <g class="to-reload"><path transform="translate(0 24) scale(0.025)" d="${ICONS.reload}"/></g>
+                      <g class="to-stop"><path d="${ICONS.stop}"/></g>
+                    </svg>
+                  </button>
+                  <input type="text" readonly aria-label="Page address" dir="ltr" spellcheck="false">
+                  <button type="button" class="icon more" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${MENU_ICONS.more}"/></svg>
+                  </button>
+                </div>
+                ${control('minimize', MODE_ACTIONS.minimize.sheet.label, MODE_ACTIONS.minimize.sheet.icon)}
+                ${control('maximize', MODE_ACTIONS.maximize.sheet.label, MODE_ACTIONS.maximize.sheet.icon)}
+                ${control('close', 'Close peek (Esc)')}
+                <button type="button" class="dots" title="Menu, or drag to move" aria-label="Peek menu" aria-haspopup="menu" aria-expanded="false">
+                  <svg viewBox="0 8 24 8" aria-hidden="true"><path d="${MENU_ICONS.dots}"/></svg>
+                </button>
               </div>
             </div>
           </dialog>`;
@@ -126,8 +196,38 @@ export class PeekView {
     this.dialog = root.querySelector('dialog')!;
     this.stage = root.querySelector('.stage')!;
     this.frame = root.querySelector('.frame')!;
-    this.frame.title = `Peek: ${hostOf(this.url)}`;
+    this.address = root.querySelector('.address input')!;
+    this.updatePage({ url: this.url });
+    this.address.addEventListener('focus', () => {
+      this.address.value = this.currentUrl;
+      this.address.select();
+    });
+    this.address.addEventListener('click', () => this.address.select());
+    this.address.addEventListener('blur', () => this.showHost());
+    this.menu = new PeekMenu({
+      dialog: this.dialog,
+      stage: this.stage,
+      icons: ICONS,
+      isSheet: () => !this.tile || this.tile.modal,
+      drag: (event) => this.tile?.drag(event, 'move'),
+      url: () => this.currentUrl,
+      onBar: (height, strip) => this.tile?.setBar(height, strip),
+    });
     this.applySettings(this.settings);
+    this.tile = new FloatingTile(this.dialog, this.stage, (modal) => {
+      this.options.onModal(this, modal);
+      this.menu.dismiss();
+      for (const action of ['minimize', 'maximize'] as const) {
+        const { icon, label } = MODE_ACTIONS[action][modal ? 'sheet' : 'tile'];
+        const button = this.button(action);
+        button.title = button.ariaLabel = label;
+        button.querySelector('path')!.setAttribute('d', ICONS[icon]);
+      }
+    }, () => {
+      if (this.dialog.dataset.tile === 'mini') this.menu.dismiss();
+      this.save();
+    }, this.options.layout);
+    this.tile.setBar(this.menu.barHeight, this.menu.strip);
     this.bindEvents();
     // The frame and buttons match the page they sit on, whatever the OS theme.
     // Sampled before showModal(): a modal dialog makes the page inert, and
@@ -135,7 +235,8 @@ export class PeekView {
     this.dialog.dataset.scheme = schemeBehindSheet(this.settings);
     if (surface) this.frame.parentElement!.style.setProperty('--page-surface', surface);
 
-    this.dialog.showModal();
+    if (this.options.restore) this.tile.restore(this.options.restore);
+    else this.dialog.showModal();
     const firstFocus = ui.shadow.activeElement;
     // The page starts loading once the sheet has landed, not during the
     // slide: a same-site page loads in this tab's own renderer, and its
@@ -151,7 +252,9 @@ export class PeekView {
     setTimeout(settle, moving ? Math.round(OPEN_MS * BLUR_AT) : 0);
     const [, ready] = await Promise.all([
       this.animateIn().then(settle),
-      sendToBackground<boolean>({ type: 'peek:prepare', peekId: this.id, url: this.url }).catch(() => false),
+      sendToBackground<boolean>({
+        type: 'peek:prepare', peekId: this.id, url: this.url, restore: this.options.restore?.peekId,
+      }).catch(() => false),
     ]);
     this.stage.style.willChange = 'auto'; // landed: free the compositor layer
     if (this.closing) return;
@@ -159,20 +262,14 @@ export class PeekView {
       this.options.onRefused(this);
       return;
     }
-    // The peek page paints its own surface from here on; see .panel[data-loaded].
-    this.frame.addEventListener('load', () => this.frame.parentElement!.setAttribute('data-loaded', ''), { once: true });
-    if (this.direct) {
-      // The peek page loads first, so the background learns which frame is the
-      // peek's (Chrome has no other way for a content script to tell it). Then
-      // the same frame moves to the site; it keeps its frame id.
-      this.frame.addEventListener('load', () => {
-        if (!this.closing) this.frame.src = this.url;
-      }, { once: true });
-    }
+    // A direct peek too: the peek page tells the background which frame is
+    // the peek's (Chrome has no other way for a content script to), then
+    // moves the frame on to the site.
+    this.setLoading(true);
     this.frame.src = peekPageUrl(this.url, this.id, surface, this.direct);
     // Hand focus to the page unless the user has already moved it (Tab).
     const focused = ui.shadow.activeElement;
-    if (!focused || focused === firstFocus) this.frame.focus();
+    if (this.tile.modal && (!focused || focused === firstFocus)) this.frame.focus();
   }
 
   applySettings(settings: Settings) {
@@ -181,6 +278,117 @@ export class PeekView {
     this.dialog.dataset.backdrop = settings.backdrop;
     this.dialog.style.setProperty('--peek-w', String(settings.width));
     this.dialog.style.setProperty('--peek-h', String(settings.height));
+    this.menu.setCompact(settings.compactBar);
+  }
+
+  /** Escape in the peek: closes its menu if one is open, otherwise the peek. */
+  escape(): Promise<void> {
+    return this.menu?.escape() ? Promise.resolve() : this.close();
+  }
+
+  /** Leave Escape to the host page while the user is working there. */
+  get handlesEscape() {
+    return !this.tile || this.tile.modal || !!this.ui?.shadow.activeElement;
+  }
+
+  private button(action: string) {
+    return this.dialog.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
+  }
+
+  private showHost() {
+    this.address.value = hostOf(this.currentUrl).replace(/^www\./i, '');
+  }
+
+  /** `front`: the tile came to the front, and should restore there too. */
+  private save(front = false) {
+    if (this.closing || !this.tile) return;
+    const tile = this.tile.snapshot();
+    if (!tile && !this.saved) return;
+    this.saved = !!tile;
+    const state = tile && { ...tile, url: this.currentUrl, history: this.history.snapshot() };
+    void sendToBackground({ type: 'peek:save', peekId: this.id, state, front }).catch(() => {});
+  }
+
+  /** The user reached for this tile: in front of the other tiles, now and after a reload. */
+  bringToFront() {
+    if (this.closing || !this.tile || this.tile.modal || !this.options.toFront(this)) return;
+    this.tile.raise();
+    this.save(true);
+  }
+
+  /** The page called history.go(delta), or back() or forward(). */
+  traverse(delta: number) {
+    if (!this.closing && this.ui) this.control(this.history.go(delta));
+  }
+
+  private control(command: PageAction | undefined) {
+    if (!command) return;
+    void sendToBackground({ type: 'peek:control', peekId: this.id, action: command })
+      .then((ok) => { if (ok === false) this.history.cancel(); })
+      .catch(() => this.history.cancel());
+  }
+
+  /**
+   * Whether the peek shows `url` now, whatever the #fragment. A page on the
+   * host's own origin is read live: its scripts run before the background
+   * reports the commit.
+   */
+  shows(url: string) {
+    const page = (address: string | undefined) => (address && URL.canParse(address) ? new URL(address) : null);
+    const target = page(url);
+    if (!target) return false;
+    target.hash = '';
+    const outer = this.frame?.contentWindow;
+    // A wrapped peek's site is the peek page's one frame; a direct peek's
+    // frame is the site, and its frames are the site's own.
+    const live = [outer, this.direct ? undefined : outer?.frames[0]].map((win) => {
+      try {
+        return win?.location.href; // throws across origins
+      } catch {
+        return undefined;
+      }
+    });
+    return [this.currentUrl, ...live].some((address) => {
+      const shown = page(address);
+      if (!shown) return false;
+      shown.hash = '';
+      return shown.href === target.href;
+    });
+  }
+
+  hostEntryChanged() {
+    this.history.hostEntryChanged();
+  }
+
+  /** True when the page added an entry to the tab's history (see PeekHistory.update). */
+  updatePage(state: PageState) {
+    // A late message from a hidden document can't replace the refused URL.
+    this.currentUrl = this.blockedUrl ?? state.url;
+    this.address.title = this.currentUrl;
+    this.frame.title = `Peek: ${hostOf(this.currentUrl)}`;
+    if (this.ui?.shadow.activeElement === this.address) this.address.value = this.currentUrl;
+    else this.showHost();
+    const added = this.history.update(this.blockedUrl ? { url: this.blockedUrl } : state);
+    this.button('back').disabled = !this.history.canGo('back');
+    this.button('forward').disabled = !this.history.canGo('forward');
+    this.button('reload').disabled = !!this.blockedUrl || !state.history;
+    if (state.history || this.blockedUrl) this.save();
+    return added;
+  }
+
+  /**
+   * The bar along the top of the page. The background reports each document
+   * the page starts and finishes; a lost "finished" can't leave it running.
+   */
+  setLoading(loading: boolean, failed?: string) {
+    clearTimeout(this.loadingCap);
+    if (failed) this.history.failed(failed);
+    if (!this.dialog) return;
+    const on = loading && !this.blockedUrl;
+    this.dialog.toggleAttribute('data-loading', on);
+    const button = this.button('reload');
+    button.title = button.ariaLabel = on ? 'Stop loading' : 'Reload';
+    if (loading) this.loadingCap = setTimeout(() => this.setLoading(false), LOADING_CAP_MS);
   }
 
   /** Loads the peek again from the start (see the background's retry). */
@@ -196,6 +404,8 @@ export class PeekView {
   /** The site refused to be embedded and the user prefers a message over a window. */
   showBlocked(url: string) {
     this.blockedUrl = url;
+    this.setLoading(false);
+    this.updatePage({ url });
     const blocked = this.dialog.querySelector<HTMLElement>('.blocked')!;
     blocked.querySelector('.blocked-host')!.textContent = hostOf(url);
     // Take focus only from the page being hidden, not from a button the
@@ -203,7 +413,7 @@ export class PeekView {
     const focused = this.ui?.shadow.activeElement;
     blocked.hidden = false;
     this.frame.hidden = true;
-    if (!focused || focused === this.frame) blocked.querySelector('button')?.focus();
+    if ((this.tile?.modal && !focused) || focused === this.frame) blocked.querySelector('button')?.focus();
   }
 
   /**
@@ -216,7 +426,10 @@ export class PeekView {
   }
 
   private async runClose() {
+    clearTimeout(this.loadingCap);
     this.resizing?.abort();
+    this.menu?.destroy();
+    this.tile?.destroy();
     if (this.ui && this.dialog.open) this.dialog.close();
     this.ui?.remove();
     this.options.onClosed(this);
@@ -230,9 +443,29 @@ export class PeekView {
     dialog.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       const action = (event.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
+      if (action === 'back' || action === 'forward') {
+        this.control(this.history.go(action));
+        return;
+      }
+      if (action === 'reload') {
+        const command = { type: dialog.hasAttribute('data-loading') ? 'stop' : 'reload' } as const;
+        if (command.type === 'stop') this.setLoading(false);
+        this.history.cancel();
+        this.control(command);
+        return;
+      }
+      if (action === 'minimize') {
+        if (this.tile.modal) this.tile.toggle();
+        else this.tile.minimize();
+        return;
+      }
+      if (action === 'maximize' && !this.tile.modal) {
+        this.tile.toggle();
+        return;
+      }
       if (action === 'close') void this.close();
-      const target = this.blockedUrl ?? this.url;
-      if (action === 'tab') {
+      const target = this.currentUrl;
+      if (action === 'tab' || action === 'maximize') {
         if (/^https?:/i.test(target)) window.open(target, '_blank', 'noopener');
         void this.close();
       }
@@ -242,11 +475,19 @@ export class PeekView {
       }
     });
 
+    // The tile the user reaches for comes to the front. Focus moving into its
+    // page fires nothing out here: the page reports it (peek:front).
+    const toFront = (event: Event) => {
+      if (event.isTrusted) this.bringToFront();
+    };
+    dialog.addEventListener('pointerdown', toFront, { capture: true });
+    dialog.addEventListener('focusin', toFront);
+
     // Click on the backdrop (outside the panel) closes. Require the press to
     // start there too, so ending a resize drag outside the panel doesn't.
     let pressedOutside = false;
     dialog.addEventListener('pointerdown', (event) => {
-      pressedOutside = event.isTrusted && event.target === dialog;
+      pressedOutside = event.isTrusted && this.tile.modal && event.target === dialog;
     });
     dialog.addEventListener('click', (event) => {
       if (event.isTrusted && event.target === dialog && pressedOutside) void this.close();
@@ -259,10 +500,20 @@ export class PeekView {
       void this.close();
     });
     // The browser can force-close a dialog (e.g. Escape spammed); clean up anyway.
-    dialog.addEventListener('close', () => void this.close());
+    dialog.addEventListener('close', () => {
+      // Switching to a popover also queues a close event.
+      if (!dialog.open && this.tile.modal) void this.close();
+    });
 
     for (const handle of dialog.querySelectorAll<HTMLElement>('.handle')) {
-      handle.addEventListener('pointerdown', (event) => this.startResize(event, handle.dataset.edge!));
+      handle.addEventListener('pointerdown', (event) => {
+        if (this.tile.modal) this.startResize(event, handle.dataset.edge!);
+        else this.tile.drag(event, handle.dataset.edge!);
+      });
+      // Double-clicking a resize border shrinks the peek to its thumbnail.
+      handle.addEventListener('dblclick', (event) => {
+        if (event.isTrusted) this.tile.toThumbnail();
+      });
     }
   }
 
@@ -285,18 +536,20 @@ export class PeekView {
     const vh = innerHeight;
     let width = this.settings.width;
     let height = this.settings.height;
+    const corner = edge === 'corner' || edge === 'bottom-left';
     const sizesWidth = edge !== 'bottom';
-    const sizesHeight = edge === 'bottom' || edge === 'corner';
+    const sizesHeight = edge === 'bottom' || corner;
 
     const onMove = (move: PointerEvent) => {
       const dx = move.clientX - start.x;
       const dy = move.clientY - start.y;
-      if (edge === 'left' || edge === 'right' || edge === 'corner') {
-        const px = start.rect.width + (edge === 'left' ? -dx : dx) * 2;
+      if (sizesWidth) {
+        const leftSide = edge === 'left' || edge === 'bottom-left';
+        const px = start.rect.width + (leftSide ? -dx : dx) * 2;
         width = toPercent(Math.max(px, MIN_PX.width), vw);
       }
-      if (edge === 'bottom' || edge === 'corner') {
-        const px = start.rect.height + dy * 2;
+      if (sizesHeight) {
+        const px = start.rect.height + this.menu.barHeight + 5 + dy * 2; // include the bar and bottom rim
         height = toPercent(Math.max(px, MIN_PX.height), vh);
       }
       this.dialog.style.setProperty('--peek-w', String(width));
@@ -360,7 +613,7 @@ export class PeekView {
 
     // Start just below the fold (plus room for the shadow), not a whole
     // viewport away: less distance per frame for the same duration.
-    const below = Math.round(innerHeight - this.stage.getBoundingClientRect().top + 24);
+    const below = Math.round(innerHeight - this.stage.getBoundingClientRect().top + 60);
     return landed(
       this.stage.animate(
         { transform: [`translateY(${below}px) scale(${SLIDE_FROM_SCALE})`, 'none'] },

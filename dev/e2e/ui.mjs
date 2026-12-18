@@ -55,7 +55,7 @@ await page.screenshot({ path: SHOTS_DIR + '/ui-peek-resized.png' });
 //     the outer edge of the side) don't close the peek.
 const openPeekCount = () => page.evaluate(() => document.querySelectorAll('arc-peek-view').length);
 await page.mouse.click(after.x + after.w / 2, after.y - 5);
-await page.mouse.click(after.x + after.w + 8, after.y + 200);
+await page.mouse.click(after.x + after.w + 4, after.y + 200);
 await page.waitForTimeout(300);
 check('a click on the frame keeps the peek open', (await openPeekCount()) === 1);
 

@@ -108,23 +108,10 @@ assets['screenshot-3-dark'] = screenshot(
   windowAt({ img: raw('dark'), ...WIN, dark: true }).html,
 );
 
-{
-  // A smaller peek, the larger size it can be dragged to, and the cursor on its edge.
-  const w = windowAt({ img: raw('resize'), ...WIN });
-  const r = points.resize;
-  const tl = w.at({ x: r.x, y: r.y });
-  const br = w.at({ x: r.x + r.width, y: r.y + r.height });
-  const grow = 92 * w.scale; // the outline: 92 capture px wider on each side
-  const ghost = `<div style="position:absolute;left:${tl.x - 9 * w.scale - grow}px;top:${tl.y - 9 * w.scale}px;
-      width:${br.x - tl.x + 18 * w.scale + 2 * grow}px;height:${br.y - tl.y + 18 * w.scale}px;border-radius:${20 * w.scale}px;
-      border:2.5px dashed ${BRAND}"></div>`;
-  const ex = br.x + 5 * w.scale;
-  const ey = (tl.y + br.y) / 2;
-  const cursor = `<svg style="position:absolute;left:${ex - 22}px;top:${ey - 22}px;width:44px;height:44px;filter:drop-shadow(0 3px 6px rgb(0 0 0 / .3))" viewBox="0 0 44 44">
-      <path d="M4 22 L13 13 V18.5 H31 V13 L40 22 L31 31 V25.5 H13 V31 Z" fill="#111" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>
-    </svg>`;
-  assets['screenshot-4-resize'] = screenshot('Drag the edges to make it your size', w.html + ghost + cursor);
-}
+assets['screenshot-4-tiles'] = screenshot(
+  'Float a peek and keep reading',
+  windowAt({ img: raw('tiles'), ...WIN }).html,
+);
 
 {
   const back = windowAt({ img: raw('settings-light'), left: 70, top: 150, width: 760 });

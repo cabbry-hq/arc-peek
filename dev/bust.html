@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: frame-buster</title>
+  </head>
+  <body>
+    <h1>Frame-buster</h1>
+    <p>Framed, this page takes over the tab after <code>?after</code> ms.</p>
+    <script>
+      const after = Number(new URLSearchParams(location.search).get('after') ?? 300);
+      setTimeout(() => { if (top !== self) top.location = self.location.href; }, after);
+    </script>
+  </body>
+</html>

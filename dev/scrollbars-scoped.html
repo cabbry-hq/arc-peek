@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: scoped scrollbars</title>
+    <style>
+      /* Like GitHub: a few widgets style their own scrollbars, nothing else does. */
+      .picker::-webkit-scrollbar { width: 10px; }
+      .picker::-webkit-scrollbar-thumb { border: solid #fff 2px; border-radius: 6px; background-color: #00000080; }
+      body { margin: 0; padding: 24px; font: 18px/1.6 system-ui, sans-serif; height: 3000px; }
+      .box { width: 220px; height: 160px; overflow: auto; margin-bottom: 16px; background: #f6f6f6; }
+      .box div { height: 600px; }
+    </style>
+  </head>
+  <body>
+    <h1>Scoped scrollbars</h1>
+    <div class="box" id="plain"><div>Plain box: the peek's thin scrollbar</div></div>
+    <div class="box picker" id="picker"><div>Picker: the site's own 10px scrollbar</div></div>
+    <div class="box late" id="late"><div>Styled by a stylesheet added later: 6px</div></div>
+    <script>
+      setTimeout(() => {
+        const style = document.createElement('style');
+        style.textContent = '.late::-webkit-scrollbar { width: 6px; } .late::-webkit-scrollbar-thumb { background: #36f; }';
+        document.head.append(style);
+      }, 1200);
+    </script>
+  </body>
+</html>

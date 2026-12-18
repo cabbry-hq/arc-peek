@@ -31,6 +31,8 @@ export interface Settings {
   width: number;
   height: number;
   blockedFallback: BlockedFallback;
+  /** The peek's title bar collapsed to a thin strip with a menu (set from the peek's menu). */
+  compactBar: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   width: 88,
   height: 94,
   blockedFallback: 'window',
+  compactBar: false,
 };
 
 export const SIZE_LIMITS = { min: 40, max: 100 } as const;

@@ -46,7 +46,9 @@ function chromePath() {
 }
 
 const VIEW = { width: 1440, height: 900 };
-const points = {};
+// Kept from the last run, so ONLY=<name> leaves the other captures' points.
+const pointsFile = path.join(RAW, 'points.json');
+const points = fs.existsSync(pointsFile) ? JSON.parse(fs.readFileSync(pointsFile, 'utf8')) : {};
 
 async function session(colorScheme, settings, run) {
   const ctx = await chromium.launchPersistentContext('', {
@@ -69,6 +71,9 @@ async function session(colorScheme, settings, run) {
   }
 }
 
+const FLOAT_FROM_RIGHT = Number(process.env.FLOAT_X ?? 73);
+const SHRINK_FROM_RIGHT = Number(process.env.SHRINK_X ?? 73);
+const BAR_HALF = Number(process.env.BAR_Y ?? 19);
 const BASE_SETTINGS = { width: 76, height: 88, backdrop: 'blur', animation: 'slideIn', holdStyle: 'ring', holdDuration: 500 };
 const settle = (ms) => new Promise((r) => setTimeout(r, ms));
 // A point on the link's first line (a wrapped link's box has a gap between lines).
@@ -85,10 +90,12 @@ async function shiftClick(page, sel) {
   await page.keyboard.up('Shift');
   return p;
 }
+// ONLY=<name> runs that one capture (points.json keeps the others').
+const step = (name, run) => (!process.env.ONLY || process.env.ONLY === name ? run() : undefined);
 const shot = (page, name) => page.screenshot({ path: path.join(RAW, `${name}.png`) });
 
 // 1. The peek, open over an article.
-await session('light', BASE_SETTINGS, async (page) => {
+await step('hero', () => session('light', BASE_SETTINGS, async (page) => {
   await page.goto(`${BASE}/article.html`);
   await page.evaluate(() => scrollTo(0, 260));
   await settle(400);
@@ -98,10 +105,10 @@ await session('light', BASE_SETTINGS, async (page) => {
   await page.mouse.move(VIEW.width - 4, VIEW.height - 4); // no hover state on the buttons
   await settle(300);
   await shot(page, 'hero');
-});
+}));
 
 // 2. Click and hold: the ring partway round. A long hold keeps it there.
-await session('light', { ...BASE_SETTINGS, holdDuration: 1200 }, async (page) => {
+await step('hold', () => session('light', { ...BASE_SETTINGS, holdDuration: 1200 }, async (page) => {
   await page.goto(`${BASE}/article.html`);
   await page.evaluate(() => scrollTo(0, 260));
   await settle(400);
@@ -120,24 +127,43 @@ await session('light', { ...BASE_SETTINGS, holdDuration: 1200 }, async (page) =>
   fs.writeFileSync(path.join(RAW, 'hold-zoom.png'), Buffer.from(data, 'base64'));
   points.holdZoom = clip;
   await page.mouse.up();
-});
+}));
 
-// 3. A smaller peek, for the resize screen: where its sheet sits.
-await session('light', { ...BASE_SETTINGS, width: 58, height: 80 }, async (page) => {
+// 3. Floating tiles: one shrunk to a thumbnail in the corner, one floating
+// beside the article, which stays readable and scrollable.
+await step('tiles', () => session('light', BASE_SETTINGS, async (page) => {
   await page.goto(`${BASE}/article.html`);
   await page.evaluate(() => scrollTo(0, 260));
   await settle(400);
+  // The newest peek's frame (these demo pages are one site, so peeked directly).
+  const peekFrame = async (name) => {
+    const frame = page.frames().filter((f) => f.url().includes(name)).at(-1);
+    return (await frame.frameElement()).boundingBox();
+  };
+  // The title bar sits above the frame; Float is the third button from the right.
+  const floatIt = async (name) => {
+    const box = await peekFrame(name);
+    points.floatButton = { x: box.x + box.width - FLOAT_FROM_RIGHT, y: box.y - BAR_HALF };
+    await page.mouse.click(points.floatButton.x, points.floatButton.y);
+    await settle(900);
+  };
   await shiftClick(page, '#link-memex');
   await settle(2200);
-  await page.mouse.move(VIEW.width - 4, VIEW.height - 4);
-  await settle(300);
-  const frame = page.frames().find((f) => f.url().includes('/peek.html'));
-  points.resize = await (await frame.frameElement()).boundingBox();
-  await shot(page, 'resize');
-});
+  await floatIt('memex.html');
+  // Shrink it: the tile's first button from the right of its bar but one.
+  const tile = await peekFrame('memex.html');
+  await page.mouse.click(tile.x + tile.width - SHRINK_FROM_RIGHT, tile.y - BAR_HALF);
+  await settle(900);
+  await shiftClick(page, '#link-hypertext');
+  await settle(2200);
+  await floatIt('hypertext.html');
+  await page.mouse.move(40, VIEW.height - 40);
+  await settle(400);
+  await shot(page, 'tiles');
+}));
 
 // 4. A dark site: the frame and buttons follow the page.
-await session('dark', BASE_SETTINGS, async (page) => {
+await step('dark', () => session('dark', BASE_SETTINGS, async (page) => {
   await page.goto(`${BASE}/sky.html`);
   await page.evaluate(() => scrollTo(0, 120));
   await settle(400);
@@ -146,15 +172,15 @@ await session('dark', BASE_SETTINGS, async (page) => {
   await page.mouse.move(VIEW.width - 4, VIEW.height - 4);
   await settle(300);
   await shot(page, 'dark');
-});
+}));
 
 // 5. The settings page, light and dark.
 for (const scheme of ['light', 'dark']) {
-  await session(scheme, BASE_SETTINGS, async (page, extId) => {
+  await step('settings', () => session(scheme, BASE_SETTINGS, async (page, extId) => {
     await page.goto(`chrome-extension://${extId}/options.html`);
     await settle(900);
     await shot(page, `settings-${scheme}`);
-  });
+  }));
 }
 
 fs.writeFileSync(path.join(RAW, 'points.json'), JSON.stringify(points, null, 2));
