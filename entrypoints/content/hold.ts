@@ -138,7 +138,10 @@ export function watchHolds(ctx: ContentScriptContext, options: HoldOptions) {
   ctx.onInvalidated(cancel);
 
   ctx.addEventListener(window, 'click', (event) => {
-    if (!swallowNextClick) return;
+    // Only the pointer's own click (detail: its click count). When the release
+    // lands on the peek the flag outlives the hold: Enter on a link or a
+    // script's link.click() (detail 0) must still reach the page.
+    if (!swallowNextClick || !event.isTrusted || event.detail === 0) return;
     swallowNextClick = false;
     event.preventDefault();
     event.stopImmediatePropagation();

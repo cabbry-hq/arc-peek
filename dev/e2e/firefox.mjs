@@ -137,6 +137,29 @@ async function run(mode, prefs) {
     await ff.click(tab, at.x, at.y, { shift: true });
     await sleep(3000);
     check('a click after a hold-opened peek still peeks', (await peeks()).length === 1);
+    await closeWithEscape();
+
+    // 8. A hold whose release lands on the peek leaves no pointerup for the
+    //    page: the click it would swallow never comes. Enter on a button and
+    //    a script's click() afterwards must still reach the page.
+    at = await linkAt('https://en.wikipedia.org/wiki/Hyperlink');
+    await ff.click(tab, at.x, at.y, { holdMs: 1100 });
+    await sleep(2500);
+    check('a hold opens a peek again', (await peeks()).length === 1);
+    await closeWithEscape();
+    await ff.evaluate(tab, () => {
+      const button = Object.assign(document.createElement('button'), { id: 'after-hold', textContent: 'count' });
+      button.style.cssText = 'position:fixed;left:600px;top:260px';
+      window.afterHoldClicks = 0;
+      button.addEventListener('click', () => window.afterHoldClicks++);
+      document.body.append(button);
+      button.focus();
+    });
+    await ff.key(tab, ''); // Enter
+    await sleep(300);
+    await ff.evaluate(tab, () => document.getElementById('after-hold').click());
+    const clicks = await ff.evaluate(tab, () => window.afterHoldClicks);
+    check('after a hold, Enter and a script click still reach the page', clicks === 2, clicks);
   } catch (error) {
     check(`${mode}: ran to the end`, false, error.message);
   } finally {
