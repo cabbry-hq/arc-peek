@@ -119,7 +119,12 @@ export type ToContent =
   /** The peek's page was handled elsewhere (a download, a mailto: link): close it quietly. */
   | { type: 'peek:dismiss'; peekId: string }
   /** The site refused once, maybe from a stale copy its service worker kept: load it again. */
-  | { type: 'peek:retry'; peekId: string };
+  | { type: 'peek:retry'; peekId: string }
+  /**
+   * The host page's frame-src refused a page that direct peek `peekId`'s
+   * frame went on to (see PeekView.reframe): load `url` in a new frame.
+   */
+  | { type: 'peek:reframe'; peekId: string; url: string };
 
 export function sendToBackground<T = unknown>(message: ToBackground): Promise<T> {
   return browser.runtime.sendMessage(message);
@@ -136,7 +141,7 @@ export const DIRECT_PEEK_ATTR = 'data-arc-peek';
 /**
  * `surface`: the colour to show while the page loads (see utils/surfaces.ts).
  * `direct`: the peek page only stands in until the peek's frame is pointed at
- * the site itself (see PeekView.direct).
+ * the site itself (see PeekView.direct; Firefox only).
  */
 export function peekPageUrl(url: string, peekId: string, surface: string | null, direct = false) {
   const params = new URLSearchParams({ u: url, id: peekId });

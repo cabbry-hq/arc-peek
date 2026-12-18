@@ -233,6 +233,9 @@ export default defineContentScript({
         case 'peek:retry':
           peeks?.find(message.peekId)?.reload();
           break;
+        case 'peek:reframe':
+          peeks?.find(message.peekId)?.reframe(message.url);
+          break;
       }
     };
     browser.runtime.onMessage.addListener(onMessage);
