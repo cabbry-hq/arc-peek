@@ -180,27 +180,67 @@ const scanned = new WeakMap<CSSStyleSheet, { length: number; selectors: string[]
 
 function scan(rules: CSSRuleList): string[] | null {
   const found = new Set<string>();
-  const visit = (rules: CSSRuleList): boolean => {
+  // `parent`: the elements of the rule these are nested in, for their `&`.
+  const visit = (rules: CSSRuleList, parent: string | null): boolean => {
     for (const rule of Array.from(rules)) {
-      if (rule instanceof CSSStyleRule && rule.selectorText.includes('::-webkit-scrollbar')) {
-        for (const selector of splitList(rule.selectorText)) {
-          const at = selector.indexOf('::-webkit-scrollbar');
-          if (at < 0) continue;
-          let prefix = selector.slice(0, at);
-          // `.list ::-webkit-scrollbar`: every element inside the list.
-          if (/[\s>+~]$/.test(prefix)) prefix += '*';
-          const element = prefix.replace(STATES, '').trim();
-          if (!element || element === '*' || element.includes('&')) return false;
-          found.add(element);
+      const nested = (rule as CSSGroupingRule).cssRules;
+      let inside = parent;
+      if (rule instanceof CSSStyleRule) {
+        if (rule.selectorText.includes('::-webkit-scrollbar')) {
+          const elements = scrollbarElements(rule.selectorText, parent);
+          if (!elements) return false;
+          for (const element of elements) found.add(element);
+        }
+        if (nested?.length) {
+          const { text, restore } = hideLiterals(rule.selectorText);
+          inside = restore(resolve(text, parent)) || '*';
         }
       }
       // @media, @supports, @layer, @container and nested rules.
-      const nested = (rule as CSSGroupingRule).cssRules;
-      if (nested && !visit(nested)) return false;
+      if (nested?.length && !visit(nested, inside)) return false;
     }
     return true;
   };
-  return visit(rules) ? [...found] : null;
+  return visit(rules, null) ? [...found] : null;
+}
+
+/** The elements whose scrollbars a selector list styles, or null for every element. */
+function scrollbarElements(selectorText: string, parent: string | null): string[] | null {
+  const { text, restore } = hideLiterals(selectorText);
+  const elements: string[] = [];
+  for (const selector of splitList(text)) {
+    const at = selector.indexOf('::-webkit-scrollbar');
+    if (at < 0) continue;
+    let prefix = selector.slice(0, at);
+    // `.list ::-webkit-scrollbar`: every element inside the list.
+    if (/[\s>+~]$/.test(prefix)) prefix += '*';
+    const element = resolve(prefix, parent);
+    if (!element || element === '*' || (!parent && element.includes('&'))) return null;
+    elements.push(restore(element));
+  }
+  return elements;
+}
+
+/** A selector in any state (hovered or not), its `&` replaced by the rule it is nested in. */
+function resolve(selector: string, parent: string | null): string {
+  const element = selector.replace(STATES, '').trim();
+  return parent ? element.replace(/&/g, () => `:is(${parent})`) : element;
+}
+
+/** An escaped character (`\:`, `\31 `) or a quoted string. */
+const LITERALS = /\\(?:[0-9a-f]{1,6}\s?|.)|"(?:\\.|[^"\\])*"/gis;
+
+/**
+ * A selector with its escapes and strings swapped for placeholders, so that
+ * only syntax is matched. Tailwind's `[&::-webkit-scrollbar]:hidden` is one
+ * class, `.\[\&\:\:-webkit-scrollbar\]\:hidden`: its `&` nests nothing.
+ */
+function hideLiterals(selector: string) {
+  const literals: string[] = [];
+  return {
+    text: selector.replace(LITERALS, (literal) => `\uE000${literals.push(literal) - 1}\uE001`),
+    restore: (text: string) => text.replace(/\uE000(\d+)\uE001/g, (_, i) => literals[Number(i)] ?? ''),
+  };
 }
 
 /** A selector list split at its top-level commas, not those inside :is() and the like. */

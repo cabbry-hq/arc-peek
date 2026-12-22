@@ -3,15 +3,19 @@
 //   stays while the pointer is on its track;
 // - a site that styles some widgets' scrollbars (like GitHub) keeps those
 //   designs, ours stay everywhere else, including for stylesheets added later;
+// - the same for Tailwind's `[&::-webkit-scrollbar]:…` classes and nested rules
+//   (like x.com), which once made ours go from the whole page;
 // - a site that styles every scrollbar keeps its design and ours go.
-// Screenshots go to shots/. Serve dev/ on port 5180 and build first (`pnpm build`).
+// Screenshots go to shots/. Serve dev/ on port 5180 (or set DEV_URL)
+// and build first (`pnpm build`).
 import { check, launch, SHOTS_DIR } from './launch.mjs';
 
+const DEV_URL = process.env.DEV_URL ?? 'http://127.0.0.1:5180';
 const ctx = await launch(process.argv[2]);
 try {
   const page = await ctx.newPage();
   const openPeek = async (path) => {
-    await page.goto('http://127.0.0.1:5180/corners.html');
+    await page.goto(`${DEV_URL}/corners.html`);
     await page.evaluate((href) => { document.querySelector('a').href = href; }, path);
     const link = await page.locator('a').first().boundingBox();
     await page.keyboard.down('Shift');
@@ -50,6 +54,23 @@ try {
   await page.waitForTimeout(300);
   check('the page stays hovered on its own scrollbar', await frame.evaluate(() => document.documentElement.matches(':hover')));
   await page.screenshot({ path: SHOTS_DIR + '/scrollbars-page-track.png', clip: { x: fr.x + fr.width - 30, y: fr.y, width: 40, height: 200 } });
+
+  // A site with Tailwind's scrollbar utilities and nested rules, like x.com.
+  frame = await openPeek('/scrollbars-tailwind.html');
+  check('our scrollbars stay on a site with Tailwind scrollbar classes', await ours(frame));
+  check('the page itself gets ours there (12px)', (await gutter(frame)) === 12, await gutter(frame));
+  for (const [id, px] of Object.entries({ plain: 12, utility: 8, state: 9, nested: 6, deep: 7, implicit: 5 })) {
+    check(`its ${id} box is ${px}px`, (await gutter(frame, id)) === px, await gutter(frame, id));
+  }
+  // The site's widgets are ours nowhere: a leftover thumb of ours would mix with theirs.
+  const thumbs = await frame.evaluate(() => ['plain', 'utility', 'state', 'nested', 'deep', 'implicit'].map((id) =>
+    getComputedStyle(document.getElementById(id), '::-webkit-scrollbar-thumb').borderTopWidth));
+  // The plain box shows ours can be read this way.
+  check('those widgets keep none of our thumb', thumbs.shift() === '4px' && thumbs.every((w) => w === '0px'), thumbs.join(' '));
+  // x.com colours <body>'s scrollbars, which must not cost the page its own.
+  await frame.evaluate(() => { document.body.style.scrollbarColor = 'rgb(62, 65, 68) rgb(22, 24, 28)'; });
+  await page.waitForTimeout(300);
+  check('a scrollbar-color on <body> leaves the page’s own as ours', (await gutter(frame)) === 12, await gutter(frame));
 
   // A site that styles every scrollbar.
   frame = await openPeek('/scrollbars-custom.html');

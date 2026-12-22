@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: Tailwind scrollbar classes</title>
+    <style>
+      /* Like x.com: Tailwind utilities for a few widgets' scrollbars, whose
+         class names hold an escaped `&`, and the same through CSS nesting. */
+      .\[\&\:\:-webkit-scrollbar\]\:w-2::-webkit-scrollbar { width: 8px; }
+      .\[\&\:hover\:\:-webkit-scrollbar\]\:w-1:hover::-webkit-scrollbar { width: 9px; }
+      .\[\&\:hover\:\:-webkit-scrollbar\]\:w-1::-webkit-scrollbar { width: 9px; }
+      .nested { .skin &:not(:where(.off, .off *))::-webkit-scrollbar, .skin&::-webkit-scrollbar { width: 6px; } }
+      .\[a\&b\] { .skin & { &:not(.off)::-webkit-scrollbar { width: 7px; } } }
+      .panel { @media all { .list::-webkit-scrollbar { width: 5px; } } }
+      html { overflow-y: scroll; }
+      body { margin: 0; padding: 24px; font: 18px/1.6 system-ui, sans-serif; height: 3000px; }
+      .box { width: 220px; height: 100px; overflow: auto; margin-bottom: 12px; background: #f6f6f6; }
+      .box div { height: 600px; }
+    </style>
+  </head>
+  <body class="skin panel">
+    <h1>Tailwind scrollbar classes</h1>
+    <div class="box" id="plain"><div>Plain box: the peek's thin scrollbar</div></div>
+    <div class="box [&amp;::-webkit-scrollbar]:w-2" id="utility"><div>Utility class: 8px</div></div>
+    <div class="box [&amp;:hover::-webkit-scrollbar]:w-1" id="state"><div>A state in the class name: 9px</div></div>
+    <div class="box nested" id="nested"><div>Nested rule: 6px</div></div>
+    <div class="box [a&amp;b]" id="deep"><div>Nested twice, parent class with an escape: 7px</div></div>
+    <div class="box list" id="implicit"><div>Nested without an ampersand: 5px</div></div>
+  </body>
+</html>
