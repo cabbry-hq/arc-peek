@@ -3,6 +3,7 @@
 // can't load add-ons, so the Firefox checks drive the browser this way.
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -11,11 +12,21 @@ export const EXT_ORIGIN = `moz-extension://${EXT_UUID}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Two ports nothing listens on: random ones collided when several scripts ran at once. */
+async function freePorts() {
+  const servers = [createServer(), createServer()];
+  await Promise.all(servers.map((s) => new Promise((ok) => s.listen(0, '127.0.0.1', ok))));
+  const ports = servers.map((s) => s.address().port);
+  await Promise.all(servers.map((s) => new Promise((ok) => s.close(ok))));
+  return ports;
+}
+
 /** Starts geckodriver and a headless Firefox with the add-on from `extDir` installed. */
 /** `insecureCerts`: accept self-signed certificates (a local https server). */
-export async function launchFirefox(extDir, { headless = true, prefs = {}, insecureCerts = false, port = 4455 + Math.floor(Math.random() * 500) } = {}) {
+export async function launchFirefox(extDir, { headless = true, prefs = {}, insecureCerts = false } = {}) {
+  const [port, bidiPort] = await freePorts();
   // Its own BiDi port: geckodriver's default, 9222, is usually Chrome's debugging port.
-  const driver = spawn('geckodriver', ['--port', String(port), '--websocket-port', String(port + 1), '--allow-system-access'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const driver = spawn('geckodriver', ['--port', String(port), '--websocket-port', String(bidiPort), '--allow-system-access'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   driver.stdout.on('data', (d) => (log += d));
   driver.stderr.on('data', (d) => (log += d));

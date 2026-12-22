@@ -15,7 +15,13 @@ const scenarios = {
     await t.does('Click the thumbnail');
     await t.expect('Close the peek');
     t.check('says how to close a peek with a strip', /click the strip/.test((await t.state()).detail));
-    t.check('and points at it', (await t.state()).boxes.length === 1);
+    // The ring follows the peek once it has grown back from the thumbnail.
+    let boxes = 0;
+    for (let i = 0; i < 20 && boxes !== 1; i++) {
+      if (i) await new Promise((ok) => setTimeout(ok, 150));
+      boxes = (await t.state()).boxes.length;
+    }
+    t.check('and points at it', boxes === 1, String(boxes));
     await t.shot('close');
     await t.page.keyboard.press('Escape').catch(() => {});
     await t.expect('That’s the tour');
