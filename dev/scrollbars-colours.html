@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Arc Peek: scrollbar colours</title>
+    <style>
+      /* A site that only colours its scrollbars: a peek keeps its own bar, in these. */
+      :root { --thumb: rgb(200, 30, 90); --track: rgb(250, 220, 230); scrollbar-color: var(--thumb) var(--track); }
+      :root.dark { --thumb: rgb(90, 200, 255); --track: rgb(20, 40, 60); background: #111; color: #eee; }
+      .green { scrollbar-color: rgb(0, 128, 0) transparent; }
+      .thin { scrollbar-width: thin; }
+      .none { scrollbar-width: none; }
+      .default { scrollbar-color: auto; }
+      .clear { scrollbar-color: transparent transparent; }
+      .clear:hover { scrollbar-color: rgb(1, 2, 3) transparent; }
+      @media (prefers-color-scheme: dark) { .media { scrollbar-color: rgb(255, 255, 0) black; } }
+      .hidden::-webkit-scrollbar { display: none; }
+      .old::-webkit-scrollbar { width: 20px; }
+      .old::-webkit-scrollbar-thumb { background: orange; border: 0; }
+      @layer base, utilities;
+      @layer utilities { .layered { scrollbar-color: rgb(9, 9, 9) transparent; } }
+      @layer base { .layered { scrollbar-color: rgb(8, 8, 8) transparent; } }
+      .card { .list& { @media all { scrollbar-color: rgb(7, 7, 7) transparent; } } }
+      body { margin: 0; padding: 24px; font: 16px/1.5 system-ui, sans-serif; height: 3000px; }
+      main { display: flex; flex-wrap: wrap; gap: 12px; }
+      .box { width: 200px; height: 90px; overflow: auto; background: #8882; }
+      .box p { height: 500px; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Scrollbar colours</h1>
+    <main>
+      <div class="box" id="inherits"><p>The page's colours</p></div>
+      <div class="box green" id="green"><p>Green</p></div>
+      <div class="box thin" id="thin"><div class="box" id="inThin"><p>In a thin box</p></div><p>Thin: the site's own</p></div>
+      <div class="box none" id="none"><p>No scrollbar</p></div>
+      <div class="box default" id="default"><p>Back to auto: neutral</p></div>
+      <div class="box clear" id="clear"><p>Hidden until hovered</p></div>
+      <div class="box media" id="media"><p>Yellow in dark mode</p></div>
+      <div class="box hidden" id="hidden"><p>Hidden the WebKit way</p></div>
+      <div class="box old" id="old"><p>A WebKit design Chrome ignores here</p></div>
+      <div class="box layered" id="layered"><p>From a later cascade layer</p></div>
+      <div class="box card list" id="nested"><p>From nested rules</p></div>
+    </main>
+  </body>
+</html>
