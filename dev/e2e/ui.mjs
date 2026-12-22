@@ -29,10 +29,12 @@ await page.keyboard.up('Shift');
 await page.waitForTimeout(3500);
 await page.screenshot({ path: SHOTS_DIR + '/ui-peek-dark.png' });
 
-// The shadow root is closed; the peek page's iframe fills the stage, and
-// Playwright can still reach it through the frame tree.
+// The shadow root is closed; the peek's iframe fills the stage, and Playwright
+// can still reach it through the frame tree. Wikipedia peeked from Wikipedia
+// is a direct peek: its frame holds the site itself, with no peek page around it.
+const peekFrame = () => page.mainFrame().childFrames().find((f) => f.url().includes('/wiki/'));
 const stageRect = async () => {
-  const peek = page.frames().find((f) => f.url().includes('/peek.html'));
+  const peek = peekFrame();
   const r = await (await peek.frameElement()).boundingBox();
   return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
 };
@@ -61,7 +63,7 @@ check('a click on the frame keeps the peek open', (await openPeekCount()) === 1)
 
 // 4. No nested peeks: inside a peek, Shift+click and click-and-hold do nothing
 //    special, and a plain click navigates within the peek.
-const innerFrame = () => page.frames().find((f) => f.url().includes('/peek.html')).childFrames()[0];
+const innerFrame = peekFrame;
 const openCount = () => page.evaluate(() => document.querySelectorAll('arc-peek-view').length);
 const innerLink = innerFrame().locator('p a[href*="/wiki/"]:visible').nth(2);
 const ib = await innerLink.boundingBox();
