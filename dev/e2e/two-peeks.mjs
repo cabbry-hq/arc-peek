@@ -94,7 +94,9 @@ try {
     const session = await browser.storage.session.get(null);
     const tabs = Object.entries(session).filter(([key]) => key.startsWith('peek-tab:'));
     return {
-      rules: (await browser.declarativeNetRequest.getSessionRules()).length,
+      // One per peek, and one all peeks share for the sites' service workers (WORKER_RULE_IDS).
+      rules: (await browser.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id < 2_147_483_000).length,
+      workers: (await browser.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 2_147_483_000).length,
       peeks: tabs.reduce((n, [, peeks]) => n + Object.keys(peeks).length, 0),
       hosts: Object.entries(session).filter(([key]) => key.startsWith('peek-host:')).map(([, host]) => host).sort(),
     };
@@ -113,7 +115,7 @@ try {
   await sleep(300);
   assert.deepEqual(await addresses(), [`${OTHER}?t1`]);
   const tileDocument = await run(tile, () => performance.timeOrigin);
-  assert.deepEqual(await state(), { rules: 1, peeks: 1, hosts: ['localhost'] });
+  assert.deepEqual(await state(), { rules: 1, workers: 1, peeks: 1, hosts: ['localhost'] });
 
   // 2. A second peek opens over it as a sheet, as if the tile weren't there.
   await peekLink('/test-page.html?s0');
@@ -124,7 +126,7 @@ try {
   assert.equal(all[0].context, tile.context, 'the tile is not re-created');
   const sheet = all[1];
   assert.equal(sheet.url, 'http://127.0.0.1:5180/test-page.html?s0', 'same-site sheet shows the page directly');
-  assert.deepEqual(await state(), { rules: 2, peeks: 2, hosts: ['127.0.0.1', 'localhost'] });
+  assert.deepEqual(await state(), { rules: 2, workers: 1, peeks: 2, hosts: ['127.0.0.1', 'localhost'] });
   await ff.screenshot(context, `${SHOTS_DIR}/two-peeks-sheet-over-tile.png`);
 
   // 3. Each navigates on its own; each title bar and history follows its own page.
@@ -158,7 +160,7 @@ try {
   assert.equal(all.length, 1);
   [tile] = all;
   assert.equal(await run(tile, () => performance.timeOrigin), tileDocument, 'the tile never reloaded');
-  assert.deepEqual(await state(), { rules: 1, peeks: 1, hosts: ['localhost'] });
+  assert.deepEqual(await state(), { rules: 1, workers: 1, peeks: 1, hosts: ['localhost'] });
   assert(await hit(1044, 34));
   await click(678, 34); // tile Back
   await sleep(600);
@@ -216,7 +218,7 @@ try {
   assert.equal(shown(all[0]).url, `${OTHER}?t2`);
   assert.equal(all[1].url, 'http://127.0.0.1:5180/test-page.html?second');
   assert.deepEqual((await bars()).map((bar) => bar.tile), ['mini', 'floating']);
-  assert.deepEqual(await state(), { rules: 2, peeks: 2, hosts: ['127.0.0.1', 'localhost'] });
+  assert.deepEqual(await state(), { rules: 2, workers: 1, peeks: 2, hosts: ['127.0.0.1', 'localhost'] });
   await ff.bidi('browsingContext.reload', { context, wait: 'complete' });
   await sleep(1500);
   assert.equal((await frames()).length, 2);

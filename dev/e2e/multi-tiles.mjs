@@ -68,7 +68,9 @@ try {
     const session = await browser.storage.session.get(null);
     const saved = Object.entries(session).find(([key]) => key.startsWith('peek-floating:'))?.[1] ?? [];
     return {
-      rules: (await browser.declarativeNetRequest.getSessionRules()).length,
+      // One per peek, and one all peeks share for the sites' service workers (WORKER_RULE_IDS).
+      rules: (await browser.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id < 2_147_483_000).length,
+      workers: (await browser.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 2_147_483_000).length,
       saved: saved.map((tile) => new URL(tile.url).search),
     };
   });
@@ -84,7 +86,7 @@ try {
   assert.deepEqual(await search(), ['?a', '?b']);
   assert.deepEqual(await modes(), ['floating', 'floating']);
   assert.equal(await run((await frames())[0], () => performance.timeOrigin), aDocument, 'the first tile never reloaded');
-  assert.deepEqual(await state(), { rules: 2, saved: ['?a', '?b'] });
+  assert.deepEqual(await state(), { rules: 2, workers: 1, saved: ['?a', '?b'] });
   assert(await hit(1410, 300), "A's right edge shows past B");
   assert(await hit(640, 690), "B's bottom-left corner shows past A");
   await ff.screenshot(context, `${SHOTS_DIR}/multi-tiles-cascade.png`);
@@ -181,14 +183,14 @@ try {
   await sleep(700);
   assert.deepEqual(await search(), ['?a']);
   assert.deepEqual(await modes(), ['mini']);
-  assert.deepEqual(await state(), { rules: 1, saved: ['?a'] });
+  assert.deepEqual(await state(), { rules: 1, workers: 1, saved: ['?a'] });
   assert(await hit(140, 790), "A's thumbnail stays");
 
   // 7. A fifth tile closes the one used least recently (A, at the back).
   for (const query of ['?c', '?d', '?e', '?f']) await float(query);
   assert.deepEqual(await search(), ['?c', '?d', '?e', '?f']);
   assert.deepEqual(await modes(), ['floating', 'floating', 'floating', 'floating']);
-  assert.deepEqual(await state(), { rules: 4, saved: ['?c', '?d', '?e', '?f'] });
+  assert.deepEqual(await state(), { rules: 4, workers: 1, saved: ['?c', '?d', '?e', '?f'] });
 
   // 8. Closing one leaves the others, and only they come back.
   await click(1410, 34); // C's close button
@@ -198,7 +200,7 @@ try {
   await sleep(1500);
   assert.deepEqual(await search(), ['?d', '?e', '?f']);
   assert.deepEqual(await modes(), ['floating', 'floating', 'floating']);
-  assert.deepEqual(await state(), { rules: 3, saved: ['?d', '?e', '?f'] });
+  assert.deepEqual(await state(), { rules: 3, workers: 1, saved: ['?d', '?e', '?f'] });
   console.log('PASS tiles coexist → front on click → own history → stacked thumbnails → reload restores all → Esc closes one → cap of 4');
 } finally {
   await ff.close();

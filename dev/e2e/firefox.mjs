@@ -31,7 +31,9 @@ async function run(mode, prefs) {
     const state = () =>
       ff.run(async () => ({
         windows: (await browser.windows.getAll()).length,
-        rules: (await browser.declarativeNetRequest.getSessionRules()).length,
+        // One per peek, and one all peeks share for the sites' service workers (WORKER_RULE_IDS).
+        rules: (await browser.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id < 2_147_483_000).length,
+        workers: (await browser.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 2_147_483_000).length,
         surfaces: Object.keys((await browser.storage.local.get('peek-surfaces'))['peek-surfaces'] ?? {}),
       }));
     await ff.bidi('browsingContext.activate', { context: tab });
@@ -59,7 +61,7 @@ async function run(mode, prefs) {
     check('shift+click opens a peek showing the site', open.length === 1 && open[0][0] === 'https://example.com/', JSON.stringify(open));
     let s = await state();
     check('no fallback window', s.windows === 1, JSON.stringify(s));
-    check('header rule installed while open', s.rules === 1, JSON.stringify(s));
+    check('header rule installed while open', s.rules === 1 && s.workers === 1, JSON.stringify(s));
     check('the peeked page reports its surface', s.surfaces.includes('https://example.com'), s.surfaces);
     await ff.screenshot(tab, `${SHOTS_DIR}/firefox-${mode}-peek.png`);
     // The peek page's origin carries an id unique to this install: pages mustn't see it.
@@ -72,7 +74,7 @@ async function run(mode, prefs) {
     await closeWithEscape();
     check('Escape inside the peeked page closes it', (await peeks()).length === 0);
     s = await state();
-    check('header rule removed on close', s.rules === 0, JSON.stringify(s));
+    check('header rule removed on close', s.rules === 0 && s.workers === 0, JSON.stringify(s));
 
     // 3. A site that refuses framing (X-Frame-Options: deny) still shows.
     at = await linkAt('https://github.com/wxt-dev/wxt');

@@ -49,9 +49,12 @@ const STRIPPED_RESPONSE_HEADERS = [
  * the site shows in its own tabs, so it keeps its CSP unless that CSP forbids
  * framing.
  *
- * Fixed ids, which the per-peek rules never take (see allowFramingInTab). Chrome
- * only: Firefox ties a worker's requests to no tab in the same way, but has no
- * header conditions.
+ * Firefox ties a worker's requests to no tab in the same way, and also the page
+ * load itself when the worker answers it with a navigation preload (YouTube).
+ * It has no header conditions, so there only X-Frame-Options is removed: taking
+ * the whole CSP off would leave the site's own tabs without it.
+ *
+ * Fixed ids, which the per-peek rules never take (see allowFramingInTab).
  */
 const WORKER_RULE_IDS = { frameOptions: 2_147_483_000, csp: 2_147_483_001 } as const;
 const WORKER_RULE_ID_SET = new Set<number>(Object.values(WORKER_RULE_IDS));
@@ -80,8 +83,8 @@ const FIREFOX_ERRORS: Record<string, string> = {
   // NS_BINDING_ABORTED. Firefox also reports it for every cross-origin frame
   // just before it moves the load to the site's own process, then commits.
   'Error code 2152398850': 'net::ERR_ABORTED',
-  'Error code 2153381986': 'net::ERR_BLOCKED_BY_RESPONSE', // X-Frame-Options
-  'Error code 2153381984': 'net::ERR_BLOCKED_BY_CSP', // CSP frame-ancestors
+  'Error code 2153381984': 'net::ERR_BLOCKED_BY_RESPONSE', // X-Frame-Options
+  'Error code 2153381986': 'net::ERR_BLOCKED_BY_CSP', // CSP frame-ancestors
   // NS_ERROR_CONTENT_BLOCKED: a content policy, the host page's frame-src among them.
   'Error code 2153644038': 'net::ERR_BLOCKED_BY_CSP',
   'Error code 2152398879': 'net::ERR_TOO_MANY_REDIRECTS', // NS_ERROR_REDIRECT_LOOP
@@ -725,7 +728,7 @@ async function allowInitiator(tabId: number, peekId: string, hostname: string) {
       addRules: [{ ...rule, condition: { ...rule.condition, initiatorDomains } }],
     });
   }).catch((error) => console.error('[Arc Peek] could not point the header rule at the page', error));
-  // Service workers (Chromium) follow the site shown now.
+  // The service worker rules follow the site shown now.
   if ((await storage.getItem<string>(hostKey(tabId, peekId))) !== hostname) {
     await storage.setItem(hostKey(tabId, peekId), hostname);
     await updateWorkerRules();
@@ -737,7 +740,6 @@ async function allowInitiator(tabId: number, peekId: string, hostname: string) {
  * peeks open now, or removes them when none is. Runs one at a time.
  */
 function updateWorkerRules() {
-  if (import.meta.env.FIREFOX) return Promise.resolve();
   return inTab(WORKER_QUEUE, async () => {
     const all = await browser.storage.session.get(null);
     const hosts = [
@@ -762,7 +764,10 @@ function updateWorkerRules() {
     const condition: Rule['condition'] = {
       tabIds: [-1],
       requestDomains: hosts,
-      resourceTypes: ['xmlhttprequest', 'other'],
+      // Firefox: a worker's navigation preload for a frame is a sub_frame request of no tab.
+      resourceTypes: import.meta.env.FIREFOX
+        ? ['sub_frame', 'xmlhttprequest', 'other']
+        : ['xmlhttprequest', 'other'],
     };
     const removeHeader = (header: string): Rule['action'] => ({
       type: 'modifyHeaders',
@@ -781,13 +786,12 @@ function updateWorkerRules() {
       // Header conditions need Chrome 128; without them only frameOptions goes in.
       condition: { ...condition, responseHeaders: [{ header: 'content-security-policy', values: ['*frame-ancestors*'] }] },
     };
-    try {
-      await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules: [frameOptions, csp] });
-    } catch {
-      await browser.declarativeNetRequest
-        .updateSessionRules({ removeRuleIds, addRules: [frameOptions] })
-        .catch((error) => console.error('[Arc Peek] could not install the worker rules', error));
-    }
+    const install = (...addRules: Rule[]) =>
+      browser.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
+    const installed = !import.meta.env.FIREFOX && (await install(frameOptions, csp).then(() => true, () => false));
+    if (installed) return;
+    await install(frameOptions)
+      .catch((error) => console.error('[Arc Peek] could not install the worker rules', error));
   });
 }
 
