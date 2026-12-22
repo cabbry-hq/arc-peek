@@ -1,0 +1,45 @@
+@import "../options/style.css";
+@source ".";
+
+/* The coach covers the viewport in the top layer, above an open peek, and lets every click through. */
+.coach {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Where to act. Drawn over the peek, which sits in a closed shadow root of its own. */
+.target {
+  position: fixed;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--ring) 16%, transparent);
+  outline: 2px solid var(--ring);
+  animation: target-pulse 1.4s ease-in-out infinite alternate;
+}
+@keyframes target-pulse {
+  to { opacity: 0.5; }
+}
+
+.step {
+  animation: step-in 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@keyframes step-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .target { animation: none; }
+  .step { animation-name: step-fade; }
+}
+@keyframes step-fade {
+  from { opacity: 0; }
+}

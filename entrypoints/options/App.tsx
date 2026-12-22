@@ -85,18 +85,23 @@ export default function App() {
           <img src="/icon/48.png" alt="" className="size-8" />
           Arc Peek
         </h1>
-        <Button
-          variant="outline"
-          disabled={isDefault}
-          onClick={() => {
-            for (const entry of Object.values(pending.current)) clearTimeout(entry.timer);
-            pending.current = {};
-            setDraft({});
-            update(DEFAULT_SETTINGS);
-          }}
-        >
-          Reset to defaults
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" onClick={() => void browser.tabs.create({ url: browser.runtime.getURL('/tour.html') })}>
+            Take the tour
+          </Button>
+          <Button
+            variant="outline"
+            disabled={isDefault}
+            onClick={() => {
+              for (const entry of Object.values(pending.current)) clearTimeout(entry.timer);
+              pending.current = {};
+              setDraft({});
+              update(DEFAULT_SETTINGS);
+            }}
+          >
+            Reset to defaults
+          </Button>
+        </div>
       </header>
 
       <SiteAccess />

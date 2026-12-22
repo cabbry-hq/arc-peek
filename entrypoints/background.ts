@@ -149,6 +149,8 @@ const peekWindowKey = (windowId: number) => `session:peek-window:${windowId}` as
 /** Fallback tabs opened in split view, so Escape can close them (and nothing else). */
 const splitTabKey = (tabId: number) => `session:peek-split:${tabId}` as const;
 type PeekFrame = { id: string; url: string };
+/** `temporary`: Firefox, for an add-on loaded from about:debugging. */
+type InstalledDetails = Browser.runtime.InstalledDetails & { temporary?: boolean };
 
 export default defineBackground(() => {
   // No popup: the toolbar icon opens the settings page in a tab (or focuses it).
@@ -161,7 +163,7 @@ export default defineBackground(() => {
   // mid-release) is dropped whenever the worker starts.
   void dropOrphanRules();
 
-  browser.runtime.onInstalled.addListener(async () => {
+  browser.runtime.onInstalled.addListener(async ({ reason, temporary }: InstalledDetails) => {
     await migrateLegacySettings();
     // Rules from an older version would have different ids/shape; start clean.
     const stale = await browser.declarativeNetRequest.getSessionRules();
@@ -174,6 +176,10 @@ export default defineBackground(() => {
       title: 'Peek link',
       contexts: ['link', 'image'],
     });
+    // New users only: an update never opens a tab. Nor does a dev copy.
+    if (reason === 'install' && !temporary && import.meta.env.COMMAND !== 'serve') {
+      await browser.tabs.create({ url: browser.runtime.getURL('/tour.html') });
+    }
   });
 
   browser.runtime.onMessage.addListener((message: ToBackground, sender, sendResponse) => {

@@ -5,6 +5,7 @@ import { surfaceFor } from '@/utils/surfaces';
 import { PeekHistory } from './peek-history';
 import { FloatingTile, type TileLayout } from './floating-tile';
 import { MENU_ICONS, PeekMenu } from './peek-menu';
+import type { PeekHooks } from './run';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
@@ -73,6 +74,7 @@ interface PeekViewOptions {
   settings: Settings;
   /** Shared by the tab's tiles, to keep out of each other's way. */
   layout: TileLayout;
+  hooks: PeekHooks;
   /** The peek became a modal sheet (true) or a floating tile (false). */
   onModal: (view: PeekView, modal: boolean) => void;
   onClosed: (view: PeekView) => void;
@@ -133,6 +135,7 @@ export class PeekView {
     const { ctx } = this.options;
     const ui = await createShadowRootUi(ctx, {
       name: 'arc-peek-view',
+      css: this.options.hooks.css,
       position: 'inline',
       // Closed: the page's scripts can't reach in to click our buttons or read
       // which URL is being previewed.
@@ -242,6 +245,7 @@ export class PeekView {
 
     if (this.options.restore) this.tile.restore(this.options.restore);
     else this.dialog.showModal();
+    this.options.hooks.onShown?.(this.dialog);
     const firstFocus = ui.shadow.activeElement;
     // The page starts loading once the sheet has landed, not during the
     // slide: a same-site page loads in this tab's own renderer, and its

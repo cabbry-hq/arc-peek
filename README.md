@@ -29,6 +29,8 @@ The build was last checked on Linux x64 with Node 24.23 and pnpm 12.11.
   shortcut) and the sheet.
 - `entrypoints/peek/`: the extension page inside the sheet that frames the site.
 - `entrypoints/options/`: the settings page (React).
+- `entrypoints/tour/`: the tour a new install opens. It runs the content script's
+  own code (`content/run.ts`), so its peeks are real.
 - `dev/`: test pages and end-to-end checks (`dev/e2e/README.md`).
 - `store/`: store listing images and the scripts that make them.
 

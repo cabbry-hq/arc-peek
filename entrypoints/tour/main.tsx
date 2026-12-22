@@ -1,0 +1,25 @@
+import '@fontsource-variable/geist';
+import './style.css';
+import peekCss from '../content/style.css?inline';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ContentScriptContext } from 'wxt/utils/content-script-context';
+import { runPeeks } from '../content/run';
+import { peekShown } from './peek-state';
+import Tour from './Tour';
+
+// Follow the system theme, live.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const applyTheme = () => document.documentElement.classList.toggle('dark', dark.matches);
+applyTheme();
+dark.addEventListener('change', applyTheme);
+
+// Browsers run no content scripts on an extension's own pages, so this page
+// runs the peek code itself: what the user practises on is the real thing.
+void runPeeks(new ContentScriptContext('tour'), { css: peekCss, onShown: peekShown });
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <Tour />
+  </StrictMode>,
+);

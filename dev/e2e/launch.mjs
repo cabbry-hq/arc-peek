@@ -28,11 +28,11 @@ function chromePath() {
   throw new Error('No Chromium found: run `npx playwright install chromium` or set CHROME_PATH');
 }
 
-export async function launch(extDir = DEFAULT_EXT_DIR) {
+export async function launch(extDir = DEFAULT_EXT_DIR, { keepTour = false } = {}) {
   fs.mkdirSync(SHOTS_DIR, { recursive: true });
   const dir = path.resolve(extDir || DEFAULT_EXT_DIR);
   // Extensions need the "new" headless mode, which Playwright enables through args.
-  return chromium.launchPersistentContext('', {
+  const ctx = await chromium.launchPersistentContext('', {
     headless: false,
     executablePath: chromePath(),
     viewport: { width: 1400, height: 900 },
@@ -43,6 +43,12 @@ export async function launch(extDir = DEFAULT_EXT_DIR) {
       `--load-extension=${dir}`,
     ],
   });
+  // A new install opens the tour in front; the suites want their own tab there.
+  const tour = (page) => page.url().endsWith('/tour.html');
+  const opened = ctx.pages().find(tour)
+    ?? await ctx.waitForEvent('page', { predicate: (page) => page.waitForURL(/\/tour\.html$/, { timeout: 3000 }).then(() => true, () => false), timeout: 5000 }).catch(() => null);
+  if (!keepTour) await opened?.close();
+  return ctx;
 }
 
 export async function serviceWorker(ctx) {
