@@ -29,6 +29,12 @@ dd { margin: 0; font-weight: 500; }
 .timeline li { position: relative; padding: 0 0 14px 22px; }
 .timeline li::before { content: ''; position: absolute; left: -7px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--blue); }
 .timeline b { display: inline-block; min-width: 52px; }
+@media (max-width: 560px) {
+  .top { padding: 14px 24px; }
+  .top .search { display: none; }
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 28px 24px 60px; }
+  h1 { font-size: 36px; }
+}
 </style>
 </head>
 <body>

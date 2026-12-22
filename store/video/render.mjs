@@ -8,7 +8,8 @@
 //
 // For each scene: <scene>.mp4 (H.264), <scene>.webm (VP9), <scene>.webp (the
 // poster: the first frame) and <scene>-sheet.png (frames across its length,
-// for checking).
+// for checking). The promo, which YouTube encodes again, is one high-quality
+// MP4 at 1920x1080 and promo.png, its thumbnail.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../../dev/e2e/node_modules/playwright/index.mjs';
 import { chromeFrame, FRAME_CSS, FRAME_H } from '../chrome-frame.mjs';
+import { PROMO_VIEW, VIEW } from './lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RAW = path.join(here, 'raw');
@@ -26,11 +28,19 @@ fs.mkdirSync(BUILD, { recursive: true });
 const GEIST = path.resolve(here, '../demo/fonts/geist.woff2');
 
 const FPS = Number(process.env.FPS ?? 60);
-/** The canvas, and the window on it at rest (the capture at one CSS px per px). */
-const W = 1440;
-const H = 900;
-const WIN = { left: 144, top: 38, width: 1152, height: 720 + FRAME_H };
-const PAGE_TOP = WIN.top + FRAME_H;
+/**
+ * The canvas, and the window on it at rest: `scale` canvas px per CSS px of the
+ * page. `pill` is the key caps' and captions' height and gap from the bottom.
+ */
+const LAYOUTS = {
+  clip: { W: 1440, H: 900, left: 144, top: 38, scale: 1, view: VIEW, pill: { height: 38, bottom: 8, font: 17 } },
+  promo: { W: 1920, H: 1080, left: 144, top: 30, scale: 1.2, view: PROMO_VIEW, pill: { height: 50, bottom: 14, font: 23 }, video: true },
+};
+const layoutOf = (timeline) => {
+  const L = LAYOUTS[timeline.layout ?? 'clip'];
+  const frameH = FRAME_H * L.scale;
+  return { ...L, width: L.view.width * L.scale, height: L.view.height * L.scale + frameH, frameH, pageTop: L.top + frameH };
+};
 /** Space a close-up leaves above the window when it shows the browser's bars. */
 const MARGIN = 14;
 /** Biggest file we want for each format, in bytes. */
@@ -42,10 +52,12 @@ const BUDGET = 2_000_000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (t) => t * t * (3 - 2 * t);
 const easeOut = (t) => 1 - (1 - t) ** 3;
-/** Page CSS px to canvas px. */
-const toCanvas = (x, y) => ({ x: WIN.left + x, y: PAGE_TOP + y });
 
 function plan(timeline) {
+  const L = layoutOf(timeline);
+  const { W, H } = L;
+  /** Page CSS px to canvas px. */
+  const toCanvas = (x, y) => ({ x: L.left + x * L.scale, y: L.pageTop + y * L.scale });
   const ev = timeline.events;
   const tIn = ev.find((e) => e.type === 'mark' && e.name === 'in').t;
   const tOut = ev.find((e) => e.type === 'mark' && e.name === 'out').t;
@@ -72,8 +84,8 @@ function plan(timeline) {
     // A close-up never rests with its top edge cutting through the browser's
     // tabs or toolbar: it takes in all of them, or starts below them.
     const top = y - hh;
-    if (top > WIN.top - MARGIN && top < PAGE_TOP) {
-      y = hh + (top - (WIN.top - MARGIN) < PAGE_TOP - top ? WIN.top - MARGIN : PAGE_TOP);
+    if (top > L.top - MARGIN && top < L.pageTop) {
+      y = hh + (top - (L.top - MARGIN) < L.pageTop - top ? L.top - MARGIN : L.pageTop);
     }
     return { t: e.t, s: Math.log(zoom), x: clamp(c.x, hw, W - hw), y };
   });
@@ -139,6 +151,14 @@ function plan(timeline) {
     return { label: k.label, opacity, down: t <= k.to };
   };
 
+  const captions = ev.filter((e) => e.type === 'caption');
+  const captionAt = (t) => {
+    const c = captions.findLast((c) => c.t <= t);
+    if (!c || t > c.t + c.ms / 1000) return null;
+    const opacity = Math.min(smooth(clamp((t - c.t) / 0.2, 0, 1)), smooth(clamp((c.t + c.ms / 1000 - t) / 0.25, 0, 1)));
+    return { label: c.text, opacity, down: false };
+  };
+
   const frames = timeline.frames;
   const frameAt = (t) => {
     let lo = 0;
@@ -155,15 +175,19 @@ function plan(timeline) {
   const state = (t) => {
     const p = pointerAt(t);
     const c = toCanvas(p.x, p.y);
-    return { frame: frameAt(t), cam: camAt(t), cursor: { ...c, ...pressAt(t) }, key: keyAt(t) };
+    return { frame: frameAt(t), cam: camAt(t), cursor: { ...c, ...pressAt(t) }, key: keyAt(t) ?? captionAt(t) };
   };
-  return { tIn, tOut, state };
+  const mark = (name) => ev.find((e) => e.type === 'mark' && e.name === name)?.t;
+  return { tIn, tOut, state, mark };
 }
 
 // ---------------------------------------------------------------------------
 // The canvas: drawn in Chromium, one screenshot per output frame.
 
-function composeHtml({ theme, address }) {
+function composeHtml(timeline) {
+  const { theme, address } = timeline;
+  const L = layoutOf(timeline);
+  const { W, H, pill } = L;
   const dark = theme === 'dark';
   const backdrop = dark
     ? `radial-gradient(900px 600px at 18% 0%, #2b2552 0%, transparent 65%),
@@ -172,7 +196,7 @@ function composeHtml({ theme, address }) {
     : `radial-gradient(1000px 650px at 12% -5%, #f7f5ff 0%, transparent 62%),
        radial-gradient(1000px 760px at 104% 108%, #d6cdfb 0%, transparent 62%),
        linear-gradient(160deg, #eeeafd, #e3ddfb)`;
-  const frame = chromeFrame({ address, theme, width: WIN.width });
+  const frame = chromeFrame({ address, theme, width: L.width, scale: L.scale });
   const shadow = dark
     ? '0 0 0 1px rgb(255 255 255 / .08), 0 40px 90px -20px rgb(0 0 0 / .65), 0 12px 30px -10px rgb(0 0 0 / .5)'
     : '0 0 0 1px rgb(40 24 120 / .08), 0 40px 90px -24px rgb(52 30 160 / .38), 0 12px 30px -12px rgb(52 30 160 / .22)';
@@ -184,15 +208,16 @@ html, body { width: ${W}px; height: ${H}px; overflow: hidden; background: #000; 
 .cam { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; transform-origin: 0 0; }
 .bg { position: absolute; inset: -${H}px -${W}px; background: ${dark ? '#110f1d' : '#e3ddfb'}; }
 .bg i { position: absolute; left: ${W}px; top: ${H}px; width: ${W}px; height: ${H}px; background: ${backdrop}; }
-.win { position: absolute; left: ${WIN.left}px; top: ${WIN.top}px; width: ${WIN.width}px; height: ${WIN.height}px;
-  border-radius: 12px; overflow: hidden; background: ${dark ? '#1c1e22' : '#fff'}; box-shadow: ${shadow}; }
-${FRAME_CSS}.shot { position: absolute; left: 0; top: ${FRAME_H}px; width: ${WIN.width}px; height: ${WIN.height - FRAME_H}px; display: block; }
+.win { position: absolute; left: ${L.left}px; top: ${L.top}px; width: ${L.width}px; height: ${L.height}px;
+  border-radius: ${12 * L.scale}px; overflow: hidden; background: ${dark ? '#1c1e22' : '#fff'}; box-shadow: ${shadow}; }
+${FRAME_CSS}.shot { position: absolute; left: 0; top: ${L.frameH}px; width: ${L.width}px; height: ${L.height - L.frameH}px; display: block; }
 .cursor { position: absolute; left: 0; top: 0; width: 30px; height: 30px; transform-origin: 0 0; }
 .cursor svg { position: absolute; left: -5px; top: -3px; width: 30px; height: 36px; overflow: visible;
   filter: drop-shadow(0 2px 3px rgb(20 10 60 / .35)); transform-origin: 5px 3px; }
 .ripple { position: absolute; border-radius: 50%; border: 2px solid rgb(75 46 255 / .55); background: rgb(75 46 255 / .10); }
-.key { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); padding: 0 16px; height: 38px; border-radius: 12px;
-  display: flex; align-items: center; gap: 8px; font: 560 17px/1 'Geist', sans-serif; letter-spacing: 0.01em;
+.key { position: absolute; left: 50%; bottom: ${pill.bottom}px; transform: translateX(-50%); padding: 0 ${pill.height * 0.42}px; height: ${pill.height}px; border-radius: ${pill.height * 0.32}px;
+  white-space: nowrap;
+  display: flex; align-items: center; gap: 8px; font: 560 ${pill.font}px/1 'Geist', sans-serif; letter-spacing: 0.01em;
   color: #fff; background: rgb(24 20 40 / .78); box-shadow: 0 10px 30px -8px rgb(20 10 60 / .45), inset 0 0 0 1px rgb(255 255 255 / .12);
   backdrop-filter: blur(8px); }
 ${dark ? `.key { color: #16151a; background: rgb(240 238 250 / .92); box-shadow: 0 10px 30px -8px rgb(0 0 0 / .6), inset 0 0 0 1px rgb(255 255 255 / .5); }` : ''}
@@ -202,7 +227,7 @@ ${dark ? `.key { color: #16151a; background: rgb(240 238 250 / .92); box-shadow:
 const W = ${W}, H = ${H};
 function build(layer) {
   layer.innerHTML = \`<div class="cam"><div class="bg"><i></i></div>
-    <div class="win">${frame.html}<img class="shot"></div>
+    <div class="win">${frame.html}<img class="shot" decoding="sync"></div>
     <div class="ripple"></div>
     <div class="cursor"><svg viewBox="0 0 30 36"><path d="M5 3 L5 28.5 L11.2 22.6 L15.3 31.8 L19.6 29.9 L15.6 20.9 L24.2 20.9 Z"
       fill="#16151a" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg></div></div>
@@ -223,14 +248,17 @@ function load(src) {
 }
 async function paint(L, s) {
   const img = await load(s.frame);
-  if (L.shot.src !== img.src) L.shot.src = img.src;
+  if (L.shot.src !== img.src) {
+    L.shot.src = img.src;
+    await L.shot.decode(); // never a frame of the empty window between two pictures
+  }
   const { z, x, y } = s.cam;
   L.cam.style.transform = \`translate(\${W / 2}px, \${H / 2}px) scale(\${z}) translate(\${-x}px, \${-y}px)\`;
   const c = s.cursor;
   L.cursor.style.transform = \`translate(\${c.x}px, \${c.y}px)\`;
   // The cursor grows less than the page when the camera zooms in, so it doesn't hide what it points at.
-  L.svg.style.transform = \`scale(\${(1 - 0.16 * c.amount) / Math.sqrt(z)})\`;
-  const r = c.since < 0.45 ? (7 + 22 * (1 - (1 - c.since / 0.45) ** 3)) / Math.sqrt(z) : 0;
+  L.svg.style.transform = \`scale(\${${L.scale} * (1 - 0.16 * c.amount) / Math.sqrt(z)})\`;
+  const r = c.since < 0.45 ? ${L.scale} * (7 + 22 * (1 - (1 - c.since / 0.45) ** 3)) / Math.sqrt(z) : 0;
   const ro = c.since < 0.45 ? 0.9 * (1 - c.since / 0.45) : 0;
   Object.assign(L.ripple.style, { left: c.x - r + 'px', top: c.y - r + 'px', width: 2 * r + 'px', height: 2 * r + 'px', opacity: ro });
   if (s.key) {
@@ -261,12 +289,22 @@ function chromePath() {
   return path.join(cache, build, 'chrome-linux64/chrome');
 }
 
-const ffmpeg = (args) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
+const ffmpeg = (args) => new Promise((resolve, reject) => {
+  const run = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'inherit', 'inherit'] });
+  run.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}: ${args.at(-1)}`))));
+});
+
+/**
+ * RGB to BT.709 video, and says so in the file. Untagged, a player guesses, and
+ * the colours can shift between the poster and the first frame.
+ */
+const BT709 = ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv',
+  '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
 
 /** Encodes `src` with the quality setting stepped up until the file fits the budget. */
-function encodeWithin(name, steps, args) {
+async function encodeWithin(name, steps, args) {
   for (const q of steps) {
-    ffmpeg(args(q));
+    await ffmpeg(args(q));
     const size = fs.statSync(name).size;
     if (size <= BUDGET) return { q, size };
     console.log(`  ${path.basename(name)} ${(size / 1e6).toFixed(2)} MB at ${q}, trying smaller`);
@@ -274,81 +312,113 @@ function encodeWithin(name, steps, args) {
   return { q: steps.at(-1), size: fs.statSync(name).size };
 }
 
-async function renderScene(browser, name) {
+/** Draws a scene's frames into a lossless master, and returns a function that encodes it. */
+async function drawScene(workers, name) {
   const dir = path.join(RAW, name);
   const timeline = JSON.parse(fs.readFileSync(path.join(dir, 'timeline.json'), 'utf8'));
-  const { tIn, tOut, state } = plan(timeline);
+  const { W, H, video } = layoutOf(timeline);
+  const { tIn, tOut, state, mark } = plan(timeline);
   for (const f of timeline.frames) f.file = `file://${path.join(dir, f.file)}`;
   // Loops: the last moments fade into the first. A scene that ends where it
   // began needs only a short one, to hide a hover or a pixel.
-  const fade = timeline.loop === 'crossfade' ? 0.6 : 0.2;
+  const fade = { crossfade: 0.6, none: 0 }[timeline.loop] ?? 0.2;
   const length = tOut - tIn - fade;
   const count = Math.round(length * FPS);
 
-  const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
   const html = path.join(BUILD, `${name}.html`);
   fs.writeFileSync(html, composeHtml(timeline));
-  await page.goto(`file://${html}`);
-  await page.evaluate(() => document.fonts.ready);
-  const cdp = await page.context().newCDPSession(page);
+  const openPage = async (browser) => {
+    const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+    await page.goto(`file://${html}`);
+    await page.evaluate(() => document.fonts.ready);
+    return page;
+  };
 
   const master = path.join(BUILD, `${name}.mkv`);
-  const enc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'png', '-i', '-',
-    '-c:v', 'ffv1', '-pix_fmt', 'rgb24', master], { stdio: ['pipe', 'inherit', 'inherit'] });
-  const done = new Promise((r, j) => enc.on('close', (code) => (code === 0 ? r() : j(new Error(`ffmpeg ${code}`)))));
-  for (let i = 0; i < count; i++) {
-    const t = i / FPS;
-    let a = state(tIn + t);
-    let b = null;
-    let mix = 0;
-    if (t < fade) {
-      // Tail of the take under the head, fading in.
-      b = a;
-      a = state(tIn + length + t);
-      mix = smooth(t / fade);
+  // Each worker draws its share of the frames in its own browser.
+  const part = (n) => path.join(BUILD, `${name}-part${n}.mkv`);
+  await Promise.all(workers.map(async (browser, n) => {
+    const page = await openPage(browser);
+    const cdp = await page.context().newCDPSession(page);
+    const enc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'png', '-i', '-',
+      '-c:v', 'ffv1', '-pix_fmt', 'rgb24', part(n)], { stdio: ['pipe', 'inherit', 'inherit'] });
+    const done = new Promise((r, j) => enc.on('close', (code) => (code === 0 ? r() : j(new Error(`ffmpeg ${code}`)))));
+    const to = Math.round((count * (n + 1)) / workers.length);
+    for (let i = Math.round((count * n) / workers.length); i < to; i++) {
+      const t = i / FPS;
+      let a = state(tIn + t);
+      let b = null;
+      let mix = 0;
+      if (t < fade) {
+        // Tail of the take under the head, fading in.
+        b = a;
+        a = state(tIn + length + t);
+        mix = smooth(t / fade);
+      }
+      await page.evaluate(([a, b, mix]) => window.draw(a, b, mix), [a, b, mix]);
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
+      if (!enc.stdin.write(Buffer.from(data, 'base64'))) await new Promise((r) => enc.stdin.once('drain', r));
     }
-    await page.evaluate(([a, b, mix]) => window.draw(a, b, mix), [a, b, mix]);
-    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
-    if (!enc.stdin.write(Buffer.from(data, 'base64'))) await new Promise((r) => enc.stdin.once('drain', r));
-    if (i % 120 === 0) process.stdout.write(`  ${name} ${i}/${count}\r`);
+    enc.stdin.end();
+    await done;
+    await page.close();
+  }));
+  const list = path.join(BUILD, `${name}-parts.txt`);
+  fs.writeFileSync(list, workers.map((_, n) => `file '${part(n)}'\n`).join(''));
+  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', master]);
+  workers.forEach((_, n) => fs.rmSync(part(n)));
+  if (video) {
+    const page = await openPage(workers[0]);
+    await page.evaluate((s) => window.draw({ ...s, key: null }, null, 0), state(mark('thumbnail')));
+    await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+    await page.close();
   }
-  enc.stdin.end();
-  await done;
-  await page.close();
 
+  return () => encode({ name, master, count, video });
+}
+
+async function encode({ name, master, count, video }) {
   const mp4 = path.join(OUT, `${name}.mp4`);
   if (process.env.PREVIEW) {
     // A quick look: one fast MP4, no WebM or poster.
-    ffmpeg(['-i', master, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', mp4]);
+    await ffmpeg(['-i', master, ...BT709, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-an', mp4]);
     return { name, seconds: count / FPS, mp4: { q: 'preview', size: fs.statSync(mp4).size }, webm: { q: '-', size: 0 } };
   }
+  if (video) {
+    await ffmpeg(['-i', master, ...BT709, '-c:v', 'libx264', '-preset', 'slow', '-crf', '14', '-profile:v', 'high', '-bf', '2', '-g', String(FPS / 2),
+      '-movflags', '+faststart', '-an', mp4]);
+    return { name, seconds: count / FPS, mp4: { q: 14, size: fs.statSync(mp4).size }, webm: { q: '-', size: 0 } };
+  }
   const webm = path.join(OUT, `${name}.webm`);
-  const m = encodeWithin(mp4, [23, 25, 27, 29], (crf) => ['-i', master, '-c:v', 'libx264', '-preset', 'slower', '-tune', 'animation',
-    '-crf', String(crf), '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-movflags', '+faststart', '-an', mp4]);
+  const mp4Done = encodeWithin(mp4, [23, 25, 27, 29], (crf) => ['-i', master, ...BT709, '-c:v', 'libx264', '-preset', 'slower', '-tune', 'animation',
+    '-crf', String(crf), '-profile:v', 'high', '-movflags', '+faststart', '-an', mp4]);
   // VP9 in constrained quality: CRF, but never above a bitrate that fits the budget.
   const cap = Math.floor(((BUDGET * 0.92 * 8) / (count / FPS)) / 1000);
-  const vp9 = (pass) => ['-i', master, '-c:v', 'libvpx-vp9', '-crf', '33', '-b:v', `${cap}k`, '-pass', String(pass), '-passlogfile', path.join(BUILD, name),
-    '-deadline', 'good', '-cpu-used', pass === 1 ? '4' : '2', '-row-mt', '1', '-tile-columns', '2', '-auto-alt-ref', '1', '-lag-in-frames', '25',
-    '-pix_fmt', 'yuv420p', '-an'];
-  ffmpeg([...vp9(1), '-f', 'null', '/dev/null']);
-  ffmpeg([...vp9(2), webm]);
+  const vp9 = (pass) => ['-i', master, ...BT709, '-c:v', 'libvpx-vp9', '-crf', '33', '-b:v', `${cap}k`, '-pass', String(pass), '-passlogfile', path.join(BUILD, name),
+    '-deadline', 'good', '-cpu-used', pass === 1 ? '4' : '2', '-row-mt', '1', '-threads', '8', '-tile-columns', '2', '-auto-alt-ref', '1', '-lag-in-frames', '25', '-an'];
+  const webmDone = ffmpeg([...vp9(1), '-f', 'null', '/dev/null']).then(() => ffmpeg([...vp9(2), webm]));
+  const [m] = await Promise.all([mp4Done, webmDone]);
   const v = { q: `33, max ${cap} kb/s`, size: fs.statSync(webm).size };
-  ffmpeg(['-i', master, '-frames:v', '1', '-c:v', 'libwebp', '-quality', '86', path.join(OUT, `${name}.webp`)]);
+  await ffmpeg(['-i', master, '-frames:v', '1', '-c:v', 'libwebp', '-quality', '86', path.join(OUT, `${name}.webp`)]);
   return { name, seconds: count / FPS, mp4: m, webm: v };
 }
 
-/** Eight frames across the video, with their times, in one picture. */
+/** Frames across the video (eight, or sixteen for the promo), with their times, in one picture. */
 async function contactSheet(browser, name) {
   const mp4 = path.join(OUT, `${name}.mp4`);
-  const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp4]).toString());
+  const [w, h, seconds] = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height:format=duration',
+    '-of', 'default=nw=1:nk=1', mp4]).toString().trim().split('\n').map(Number);
+  const n = seconds > 15 ? 16 : 8;
+  const cell = Math.round((720 * h) / w);
   const shots = [];
-  for (let k = 0; k < 8; k++) {
-    const t = (seconds * k) / 8;
+  for (let k = 0; k < n; k++) {
+    const t = (seconds * k) / n;
     const file = path.join(BUILD, `${name}-sheet-${k}.png`);
-    ffmpeg(['-ss', t.toFixed(3), '-i', mp4, '-frames:v', '1', '-vf', 'scale=720:-1', file]);
+    await ffmpeg(['-ss', t.toFixed(3), '-i', mp4, '-frames:v', '1', '-vf', 'scale=720:-1', file]);
     shots.push({ t, file });
   }
-  const page = await browser.newPage({ viewport: { width: 4 * 720 + 5 * 16, height: 2 * (450 + 34) + 3 * 16 }, deviceScaleFactor: 1 });
+  const rows = n / 4;
+  const page = await browser.newPage({ viewport: { width: 4 * 720 + 5 * 16, height: rows * (cell + 26) + (rows + 1) * 16 }, deviceScaleFactor: 1 });
   const sheet = path.join(BUILD, `${name}-sheet.html`);
   fs.writeFileSync(sheet, `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:16px;background:#222;display:grid;grid-template-columns:repeat(4,720px);gap:16px;font:600 15px system-ui;color:#ddd">
     ${shots.map((s) => `<div><div style="height:26px">${s.t.toFixed(2)} s</div><img src="file://${s.file}" style="display:block;width:720px"></div>`).join('')}</body>`);
@@ -360,10 +430,18 @@ async function contactSheet(browser, name) {
 
 const only = process.argv.slice(2);
 const names = fs.readdirSync(RAW).filter((n) => fs.existsSync(path.join(RAW, n, 'timeline.json')) && (!only.length || only.includes(n)));
-const browser = await chromium.launch({ executablePath: chromePath(), args: ['--allow-file-access-from-files', '--hide-scrollbars'] });
+/** How many browsers draw frames side by side. */
+const JOBS = Number(process.env.JOBS ?? 4);
+const workers = await Promise.all(Array.from({ length: JOBS }, () =>
+  chromium.launch({ executablePath: chromePath(), args: ['--allow-file-access-from-files', '--hide-scrollbars'] })));
+// One scene's encodes run while the next one is drawn.
+const encodes = [];
 for (const name of names) {
-  const r = await renderScene(browser, name);
-  await contactSheet(browser, name);
-  console.log(`${name}: ${r.seconds.toFixed(2)} s, mp4 ${(r.mp4.size / 1e6).toFixed(2)} MB (crf ${r.mp4.q}), webm ${(r.webm.size / 1e6).toFixed(2)} MB (crf ${r.webm.q})`);
+  const finish = await drawScene(workers, name);
+  encodes.push(finish().then(async (r) => {
+    await contactSheet(workers[0], name);
+    console.log(`${name}: ${r.seconds.toFixed(2)} s, mp4 ${(r.mp4.size / 1e6).toFixed(2)} MB (crf ${r.mp4.q}), webm ${(r.webm.size / 1e6).toFixed(2)} MB (crf ${r.webm.q})`);
+  }));
 }
-await browser.close();
+await Promise.all(encodes);
+await Promise.all(workers.map((b) => b.close()));

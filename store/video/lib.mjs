@@ -11,11 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '../../dev/e2e/node_modules/playwright/index.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const EXT = path.resolve(here, '../../.output/chrome-mv3');
+export const EXT = path.resolve(process.env.EXT_DIR ?? path.join(here, '../../.output/chrome-mv3'));
 const DEMO = path.resolve(here, '../demo');
 
-/** The CSS viewport of every recording; frames come at twice this. */
+/** The CSS viewport of the clips; frames come at twice this. */
 export const VIEW = { width: 1152, height: 720 };
+/** The promo's: wide enough for a narrow tile to sit beside the article, not on it. */
+export const PROMO_VIEW = { width: 1360, height: 724 };
 /**
  * The demo pages answer at these names (all on one local server), so a peek's
  * address shows a site, not 127.0.0.1 and a port. `.example` never resolves
@@ -40,7 +42,9 @@ export async function startServer() {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    // Cached, as a real site's files are: once peeked (see warm), a page paints
+    // as soon as the sheet lands instead of leaving it blank for half a second.
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'max-age=3600' });
     // The article's references live on another site, the field guide, so
     // peeking them crosses sites as it would on the web.
     if (req.headers.host === HOSTS.margin && file.endsWith('.html')) {
@@ -76,6 +80,17 @@ function chromePath() {
  */
 const GPU = process.env.VIDEO_GPU === 'off' ? [] : (process.env.VIDEO_GPU?.split(' ') ?? ['--enable-gpu', '--use-angle=gl-egl']);
 
+/** A new install opens the tour in a tab in front: close it. A build without one waits for nothing. */
+async function closeTour(ctx) {
+  if (!fs.existsSync(path.join(EXT, 'tour.html'))) return;
+  const isTour = (page) => page.url().endsWith('/tour.html');
+  const tour = ctx.pages().find(isTour) ?? (await ctx.waitForEvent('page', {
+    predicate: (page) => page.waitForURL(/\/tour\.html$/, { timeout: 3000 }).then(() => true, () => false),
+    timeout: 5000,
+  }).catch(() => null));
+  await tour?.close();
+}
+
 /** A fresh profile with the extension and `settings`; `run(page, { extId, sw })`. */
 export async function session({ server, colorScheme = 'light', settings = BASE_SETTINGS, view = VIEW }, run) {
   const rules = Object.values(HOSTS).map((h) => `MAP ${h}:443 127.0.0.1:${server.port}`).join(', ');
@@ -94,7 +109,9 @@ export async function session({ server, colorScheme = 'light', settings = BASE_S
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
   const extId = new URL(sw.url()).host;
   await sw.evaluate((s) => chrome.storage.sync.set({ settings: s }), settings);
+  await closeTour(ctx);
   const page = ctx.pages()[0] ?? (await ctx.newPage());
+  await page.bringToFront();
   try {
     return await run(page, { extId, sw, ctx });
   } finally {
@@ -106,18 +123,26 @@ export async function session({ server, colorScheme = 'light', settings = BASE_S
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 /**
- * Records one scene. Frames land in `dir/frames` as PNGs (2x density), and
+ * Records one scene. Frames land in `dir/frames` as JPEGs (2x density), and
  * `dir/timeline.json` holds each frame's time and the log of what the scene
  * did: pointer positions, presses, keys, camera targets and marks, all on the
  * screencast's clock (seconds).
+ *
+ * With `slow` above 1 the scene is recorded in slow motion and the timeline
+ * brought back to real speed, so a machine that captures 25 frames a second
+ * still gives 60: the pointer, the waits, and the extension's animations and
+ * timers all run that many times slower. Times given to the methods are the
+ * finished video's.
  */
 export class Recorder {
-  constructor(page, dir) {
+  constructor(page, dir, { view = VIEW, slow = 1 } = {}) {
     this.page = page;
+    this.view = view;
+    this.slow = slow;
     this.dir = dir;
     this.frames = [];
     this.events = [];
-    this.pos = { x: VIEW.width / 2, y: VIEW.height / 2 };
+    this.pos = { x: view.width / 2, y: view.height / 2 };
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(path.join(dir, 'frames'), { recursive: true });
   }
@@ -136,8 +161,29 @@ export class Recorder {
     await this.page.mouse.move(x, y);
   }
 
+  /**
+   * Slows the extension down in the page: its animations and transitions (the
+   * document's timeline, closed shadow roots included) and its content
+   * script's timers (the hold, the backdrop's blur), all by the same factor.
+   */
+  async slowDown() {
+    const worlds = [];
+    this.cdp.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context));
+    await this.cdp.send('Runtime.enable');
+    const { frameTree } = await this.cdp.send('Page.getFrameTree');
+    const world = worlds.find((w) => w.origin.startsWith('chrome-extension://') && w.auxData.frameId === frameTree.frame.id);
+    if (!world) throw new Error('no content script to slow down');
+    await this.cdp.send('Runtime.evaluate', {
+      contextId: world.id,
+      expression: `{ const real = setTimeout; window.setTimeout = (run, ms = 0, ...args) => real(run, ms * ${this.slow}, ...args); }`,
+    });
+    await this.cdp.send('Animation.enable');
+    await this.cdp.send('Animation.setPlaybackRate', { playbackRate: 1 / this.slow });
+  }
+
   async start() {
     this.cdp = await this.page.context().newCDPSession(this.page);
+    if (this.slow !== 1) await this.slowDown();
     let n = 0;
     this.writes = [];
     this.cdp.on('Page.screencastFrame', (e) => {
@@ -146,7 +192,7 @@ export class Recorder {
       this.frames.push({ t: e.metadata.timestamp, file });
       this.writes.push(fs.promises.writeFile(path.join(this.dir, file), Buffer.from(e.data, 'base64')));
     });
-    await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 94, maxWidth: VIEW.width * 2, maxHeight: VIEW.height * 2, everyNthFrame: 1 });
+    await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 94, maxWidth: this.view.width * 2, maxHeight: this.view.height * 2, everyNthFrame: 1 });
     this.log('pointer', this.pos);
     // The screencast sends a frame only when the page itself paints, so an
     // animation the compositor runs alone (the peek closing) would be lost.
@@ -174,7 +220,10 @@ export class Recorder {
     await sleep(200);
     await this.cdp.send('Page.stopScreencast');
     await Promise.all(this.writes);
-    const timeline = { view: VIEW, scale: 2, frames: this.frames, events: this.events, ...meta };
+    // Back to real speed.
+    const t0 = this.frames[0].t;
+    for (const e of [...this.frames, ...this.events]) e.t = t0 + (e.t - t0) / this.slow;
+    const timeline = { view: this.view, scale: 2, frames: this.frames, events: this.events, ...meta };
     fs.writeFileSync(path.join(this.dir, 'timeline.json'), JSON.stringify(timeline, null, 1));
     const ts = this.frames.map((f) => f.t);
     const gaps = ts.slice(1).map((t, i) => t - ts[i]);
@@ -187,10 +236,12 @@ export class Recorder {
 
   /**
    * Where the camera should look from now on: `zoom` (1 = the whole window)
-   * around `x, y` in page CSS pixels. The renderer eases into it.
+   * around `x, y` in page CSS pixels. The renderer eases into it, over about
+   * 0.8 s. Be back at 1 by the time a peek opens: the sheet is empty until its
+   * page paints, and close up that empty sheet fills the whole picture.
    */
   camera(zoom, x, y) {
-    this.log('camera', { zoom, x: x ?? VIEW.width / 2, y: y ?? VIEW.height / 2 });
+    this.log('camera', { zoom, x: x ?? this.view.width / 2, y: y ?? this.view.height / 2 });
   }
 
   /**
@@ -204,6 +255,7 @@ export class Recorder {
     const dist = Math.hypot(dx, dy);
     if (dist < 0.5) return;
     // Control point off to one side of the straight line, for a gentle arc.
+    ms *= this.slow;
     const c = { x: from.x + dx / 2 - dy * arc, y: from.y + dy / 2 + dx * arc };
     const start = performance.now();
     for (;;) {
@@ -232,8 +284,24 @@ export class Recorder {
 
   async click() {
     await this.down();
-    await sleep(90);
+    await this.wait(90);
     await this.up();
+  }
+
+  async doubleClick() {
+    for (const clickCount of [1, 2]) {
+      this.log('down', this.pos);
+      await this.page.mouse.down({ clickCount });
+      await this.wait(70);
+      this.log('up', this.pos);
+      await this.page.mouse.up({ clickCount });
+      if (clickCount === 1) await this.wait(90);
+    }
+  }
+
+  /** A few plain words under the window, from now for `ms`: what the person is doing. */
+  caption(text, ms = 1800) {
+    this.log('caption', { text, ms });
   }
 
   /** Holds a key down (shown on screen as a key cap) while `run` runs. */
@@ -251,13 +319,14 @@ export class Recorder {
   async press(key, label) {
     this.log('keydown', { key, label });
     await this.page.keyboard.down(key);
-    await sleep(110);
+    await this.wait(110);
     await this.page.keyboard.up(key);
     this.log('keyup', { key, label });
   }
 
   /** Scrolls the page under the pointer by `dy` over `ms`, eased, like a trackpad. */
   async scroll(dy, ms = 900) {
+    ms *= this.slow;
     const start = performance.now();
     let done = 0;
     for (;;) {
@@ -275,7 +344,7 @@ export class Recorder {
   }
 
   wait(ms) {
-    return sleep(ms);
+    return sleep(ms * this.slow);
   }
 }
 
