@@ -53,6 +53,31 @@ check('resize shrinks the peek by twice the drag', Math.abs(before.w - after.w -
 check('resize is saved', Math.abs(storedWidth - (after.w / 1400) * 100) <= 1.5, 'stored', storedWidth);
 await page.screenshot({ path: SHOTS_DIR + '/ui-peek-resized.png' });
 
+// 3a. Editing the address: its text never runs under the buttons beside it.
+const cdp = await ctx.newCDPSession(page);
+const boxOf = async (selector) => {
+  // pierce: DOM.getDocument also walks closed shadow roots.
+  const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+  const find = (node, test) => {
+    if (test(node)) return node;
+    for (const child of [...(node.shadowRoots ?? []), ...(node.children ?? [])]) {
+      const found = find(child, test);
+      if (found) return found;
+    }
+  };
+  const peek = find(root, (node) => node.localName === 'arc-peek-view');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: peek.shadowRoots[0].nodeId, selector });
+  const [x1, y1, x2, , , y2] = (await cdp.send('DOM.getBoxModel', { nodeId })).model.content;
+  return { left: x1, right: x2, y: (y1 + y2) / 2 };
+};
+const resting = await boxOf('.address input');
+await page.mouse.click((resting.left + resting.right) / 2, resting.y);
+await page.waitForTimeout(200);
+const [reload, text, more] = [await boxOf('.address .reload'), await boxOf('.address input:focus'), await boxOf('.address .more')];
+check('the address being edited stays between its buttons', reload.right <= text.left && text.right <= more.left,
+  reload.right, text.left, text.right, more.left);
+await page.screenshot({ path: SHOTS_DIR + '/ui-address.png' });
+
 // 3b. The frame around the sheet is part of it: clicks on the rim (top, and
 //     the outer edge of the side) don't close the peek.
 const openPeekCount = () => page.evaluate(() => document.querySelectorAll('arc-peek-view').length);
