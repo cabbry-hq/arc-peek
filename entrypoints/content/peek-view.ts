@@ -324,6 +324,7 @@ export class PeekView {
   bringToFront() {
     if (this.closing || !this.tile || this.tile.modal || !this.options.toFront(this)) return;
     this.tile.raise();
+    this.options.hooks.onShown?.(this.dialog);
     this.save(true);
   }
 

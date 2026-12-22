@@ -80,7 +80,7 @@ export default function App() {
 
   return (
     <main className="mx-auto flex max-w-[920px] flex-col px-6 pt-12 pb-20 md:px-10 md:pt-16">
-      <header className="flex items-center justify-between gap-4 pb-8">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pb-8">
         <h1 className="flex items-center gap-3 text-[22px] font-semibold tracking-[-0.02em]">
           <img src="/icon/48.png" alt="" className="size-8" />
           Arc Peek

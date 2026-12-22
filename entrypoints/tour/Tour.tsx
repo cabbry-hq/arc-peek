@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { cn } from '@/lib/utils';
-import { getSettings, watchSettings, type Settings } from '@/utils/settings';
+import { getSettings, updateSettings, watchSettings, type Settings } from '@/utils/settings';
 import { useFrame, usePeekState, type Rect } from './peek-state';
 import { openStep, stepOrder, STEPS } from './steps';
 
@@ -47,6 +47,7 @@ function Steps({ settings, onDone }: { settings: Settings; onDone: () => void })
   const [order] = useState(() => stepOrder(settings.compactBar));
   const [index, setIndex] = useState(0);
   const id = order[index]!;
+  useBarAsItWas(settings);
 
   useEffect(() => {
     const done = id === 'open' ? peek.mode !== 'none' : STEPS[id].done(peek);
@@ -55,12 +56,13 @@ function Steps({ settings, onDone }: { settings: Settings; onDone: () => void })
     else setIndex(index + 1);
   }, [peek, id, index, order, onDone]);
 
-  // The user may close the peek, or bring it back early: ask for what's missing first.
+  // The user may close the peek, bring it back early or shrink it again: ask for what's missing first.
   const showing = peek.mode === 'none' && id !== 'close' ? 'open'
     : id === 'restore' && peek.mode !== 'mini' ? 'thumbnail'
-    : (id === 'thin' || id === 'full' || id === 'thumbnail') && peek.mode === 'mini' ? 'restore'
+    : id !== 'restore' && peek.mode === 'mini' ? 'restore'
     : id;
   const step = showing === 'open' ? openStep(settings, index > 0) : STEPS[showing];
+  const detail = (peek.compact && step.compactDetail) || step.detail;
   const targets = showing === 'open' ? () => (link.current ? [grow(link.current.getBoundingClientRect(), 4)] : []) : STEPS[showing].targets;
 
   return (
@@ -81,9 +83,26 @@ function Steps({ settings, onDone }: { settings: Settings; onDone: () => void })
           <PracticeLink href="https://en.wikipedia.org/wiki/Aurora">aurora australis</PracticeLink>.
         </p>
       </article>
-      <Coach key={`${showing}-${peek.mode}`} title={step.title} detail={step.detail} index={index} total={order.length} targets={targets} />
+      <Coach key={`${showing}-${peek.mode}-${peek.shown}`} title={step.title} detail={detail} index={index} total={order.length} targets={targets} />
     </>
   );
+}
+
+/** The title bar steps change the user's setting. Leaving between them (Skip, closing the tab) puts it back. */
+function useBarAsItWas(settings: Settings) {
+  const latest = useRef(settings);
+  useEffect(() => { latest.current = settings; }, [settings]);
+  useEffect(() => {
+    const { compactBar } = latest.current;
+    const restore = () => {
+      if (latest.current.compactBar !== compactBar) void updateSettings({ compactBar }).catch(() => {});
+    };
+    window.addEventListener('pagehide', restore);
+    return () => {
+      window.removeEventListener('pagehide', restore);
+      restore();
+    };
+  }, []);
 }
 
 /** A real link, but a plain click would leave the tour. Peeks take their own clicks before this. */

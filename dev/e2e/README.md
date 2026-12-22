@@ -27,6 +27,7 @@ real sites. Install dependencies in this folder with
 | `direct-csp-chrome.mjs [extDir]` | As `direct-csp.mjs`, in Chromium | Throwaway Chromium, plus its own http server |
 | `scrollbars-chrome.mjs [extDir]` | Peek scrollbars: a box's thumb shows under the pointer, the page's own thumb stays on its track; a site styling a few widgets (like GitHub, also from a later stylesheet) keeps them and ours stay elsewhere; a site styling every scrollbar keeps its own (screenshots in shots/) | Throwaway Chromium |
 | `tour.mjs [extDir] [light\|dark]` | A new install opens the tour; each step moves on when its gesture is made where the tour points; closing early asks for the peek again; the title bar setting ends as it was; no header rule stays behind | Throwaway Chromium |
+| `tour-paths.mjs [extDir] [scenario]` | The tour off its straight path: a title bar that starts as a strip, no network (the peek stays, with its message), skipping or closing the tab half-way (the title bar setting goes back), hold switched off (Shift, Alt, right-click), two peeks at once (it points at the one in front and stays over both) | Throwaway Chromium, four at a time |
 | `tour-firefox.mjs [extDir]` | The same gestures; a temporary add-on opens no tour | Throwaway headless Firefox |
 | `firefox.mjs [extDir]` | Peek, header rule, Esc from inside, surface, add-on origin hidden from pages, window fallback, click-and-hold, no nested peeks, the click after a hold | Throwaway headless Firefox |
 

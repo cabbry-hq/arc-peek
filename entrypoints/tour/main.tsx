@@ -16,7 +16,8 @@ dark.addEventListener('change', applyTheme);
 
 // Browsers run no content scripts on an extension's own pages, so this page
 // runs the peek code itself: what the user practises on is the real thing.
-void runPeeks(new ContentScriptContext('tour'), { css: peekCss, onShown: peekShown });
+// Offline the gestures still work, on a peek that says its page can't show.
+void runPeeks(new ContentScriptContext('tour'), { css: peekCss, onShown: peekShown, keepBlocked: true });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -14,8 +14,13 @@ import { reportPageSurface } from './theme';
 export interface PeekHooks {
   /** The peek's stylesheet: only the content script's build can load it by itself. */
   css?: string;
-  /** A peek is on screen, in `dialog`; its attributes say how it shows (data-tile, data-compact). */
+  /**
+   * A peek is on top, in `dialog`: it just opened, or came in front of the
+   * others. Its attributes say how it shows (data-tile, data-compact).
+   */
   onShown?: (dialog: HTMLDialogElement) => void;
+  /** A page that can't load leaves its peek open with a message, whatever the user's setting. */
+  keepBlocked?: boolean;
 }
 
 /** Everything Arc Peek does in one frame: the triggers, and in the top frame the peeks. */
@@ -522,7 +527,7 @@ function createPeekStack(ctx: ContentScriptContext, getSettings: () => Settings 
       const view = stackApi.find(peekId);
       const settings = getSettings();
       if (!view || !settings) return;
-      if (settings.blockedFallback === 'message') {
+      if (hooks.keepBlocked || settings.blockedFallback === 'message') {
         view.showBlocked(url);
         return;
       }
