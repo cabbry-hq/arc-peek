@@ -1,6 +1,6 @@
-// Shared by record.mjs: the demo site over https, a Chromium session with the
-// built extension, and a recorder that captures the screen with CDP's
-// screencast while it drives real pointer and keyboard input, logging each
+// Shared by record.mjs and ../capture.mjs: the demo site over https, a
+// Chromium session with the built extension, and a recorder that captures the
+// screen with CDP's screencast while it drives real pointer and keyboard input, logging each
 // pointer position, press and key with the time it happened.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const EXT = path.resolve(here, '../../.output/chrome-mv3');
 const DEMO = path.resolve(here, '../demo');
 
-/** The CSS viewport of every capture; frames come at twice this. */
+/** The CSS viewport of every recording; frames come at twice this. */
 export const VIEW = { width: 1152, height: 720 };
 /**
  * The demo pages answer at these names (all on one local server), so a peek's
@@ -42,8 +42,7 @@ export async function startServer() {
     }
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
     // The article's references live on another site, the field guide, so
-    // peeking them crosses sites as it would on the web. (On disk they're
-    // relative, for capture.mjs's single origin.)
+    // peeking them crosses sites as it would on the web.
     if (req.headers.host === HOSTS.margin && file.endsWith('.html')) {
       res.end(fs.readFileSync(file, 'utf8').replace(/href="(?!article)(\w+)\.html"/g, `href="https://${HOSTS.guide}/$1.html"`));
       return;
@@ -78,17 +77,19 @@ function chromePath() {
 const GPU = process.env.VIDEO_GPU === 'off' ? [] : (process.env.VIDEO_GPU?.split(' ') ?? ['--enable-gpu', '--use-angle=gl-egl']);
 
 /** A fresh profile with the extension and `settings`; `run(page, { extId, sw })`. */
-export async function session({ server, colorScheme = 'light', settings = BASE_SETTINGS }, run) {
+export async function session({ server, colorScheme = 'light', settings = BASE_SETTINGS, view = VIEW }, run) {
   const rules = Object.values(HOSTS).map((h) => `MAP ${h}:443 127.0.0.1:${server.port}`).join(', ');
   const ctx = await chromium.launchPersistentContext('', {
     headless: false,
     executablePath: chromePath(),
-    viewport: VIEW,
+    viewport: view,
     deviceScaleFactor: 2,
     colorScheme,
     ignoreHTTPSErrors: true,
     args: ['--headless=new', '--hide-scrollbars', '--ignore-certificate-errors', `--host-resolver-rules=${rules}`, ...GPU,
-      `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+      // A real 2x screen, not only the emulated one: Chromium misses the emulated 2x
+      // in another site's process, and lays a cross-site peek out at half its width.
+      '--force-device-scale-factor=2', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
   const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
   const extId = new URL(sw.url()).host;

@@ -313,7 +313,7 @@ const SCENES = {
       // The card fills the frame at rest; the camera goes closer for each click.
       const card = { x: 576, y: 355 };
       await rec.start();
-      rec.camera(1.15, card.x, card.y);
+      rec.camera(1.05, card.x, card.y);
       await rec.wait(600);
       rec.camera(1.6, grow.x - 120, grow.y - 170);
       await rec.move(grow.x, grow.y, 900);
@@ -332,7 +332,7 @@ const SCENES = {
       await rec.wait(120);
       await rec.click();
       await rec.wait(400);
-      rec.camera(1.15, card.x, card.y);
+      rec.camera(1.05, card.x, card.y);
       await rec.move(rest.x, rest.y, 1000);
       await rec.wait(1000);
     },

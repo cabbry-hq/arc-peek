@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../../dev/e2e/node_modules/playwright/index.mjs';
+import { chromeFrame, FRAME_CSS, FRAME_H } from '../chrome-frame.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RAW = path.join(here, 'raw');
@@ -28,8 +29,10 @@ const FPS = Number(process.env.FPS ?? 60);
 /** The canvas, and the window on it at rest (the capture at one CSS px per px). */
 const W = 1440;
 const H = 900;
-const BAR = 36;
-const WIN = { left: 144, top: 72, width: 1152, height: 720 + BAR };
+const WIN = { left: 144, top: 38, width: 1152, height: 720 + FRAME_H };
+const PAGE_TOP = WIN.top + FRAME_H;
+/** Space a close-up leaves above the window when it shows the browser's bars. */
+const MARGIN = 14;
 /** Biggest file we want for each format, in bytes. */
 const BUDGET = 2_000_000;
 
@@ -40,7 +43,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (t) => t * t * (3 - 2 * t);
 const easeOut = (t) => 1 - (1 - t) ** 3;
 /** Page CSS px to canvas px. */
-const toCanvas = (x, y) => ({ x: WIN.left + x, y: WIN.top + BAR + y });
+const toCanvas = (x, y) => ({ x: WIN.left + x, y: PAGE_TOP + y });
 
 function plan(timeline) {
   const ev = timeline.events;
@@ -65,7 +68,14 @@ function plan(timeline) {
     // Keep the view on the canvas.
     const hw = W / 2 / zoom;
     const hh = H / 2 / zoom;
-    return { t: e.t, s: Math.log(zoom), x: clamp(c.x, hw, W - hw), y: clamp(c.y, hh, H - hh) };
+    let y = clamp(c.y, hh, H - hh);
+    // A close-up never rests with its top edge cutting through the browser's
+    // tabs or toolbar: it takes in all of them, or starts below them.
+    const top = y - hh;
+    if (top > WIN.top - MARGIN && top < PAGE_TOP) {
+      y = hh + (top - (WIN.top - MARGIN) < PAGE_TOP - top ? WIN.top - MARGIN : PAGE_TOP);
+    }
+    return { t: e.t, s: Math.log(zoom), x: clamp(c.x, hw, W - hw), y };
   });
   if (!cams.length || cams[0].t > tIn) cams.unshift({ t: tIn - 10, s: 0, x: W / 2, y: H / 2 });
   const OMEGA = Number(process.env.CAMERA_OMEGA ?? 6);
@@ -162,9 +172,7 @@ function composeHtml({ theme, address }) {
     : `radial-gradient(1000px 650px at 12% -5%, #f7f5ff 0%, transparent 62%),
        radial-gradient(1000px 760px at 104% 108%, #d6cdfb 0%, transparent 62%),
        linear-gradient(160deg, #eeeafd, #e3ddfb)`;
-  const bar = dark
-    ? { bg: '#24232b', dot: '#45444f', pill: '#18171d', text: '#a7a5b3', line: 'rgb(255 255 255 / .06)' }
-    : { bg: '#f1eff4', dot: '#d3d0da', pill: '#ffffff', text: '#6c6875', line: 'rgb(0 0 0 / .06)' };
+  const frame = chromeFrame({ address, theme, width: WIN.width });
   const shadow = dark
     ? '0 0 0 1px rgb(255 255 255 / .08), 0 40px 90px -20px rgb(0 0 0 / .65), 0 12px 30px -10px rgb(0 0 0 / .5)'
     : '0 0 0 1px rgb(40 24 120 / .08), 0 40px 90px -24px rgb(52 30 160 / .38), 0 12px 30px -12px rgb(52 30 160 / .22)';
@@ -177,18 +185,13 @@ html, body { width: ${W}px; height: ${H}px; overflow: hidden; background: #000; 
 .bg { position: absolute; inset: -${H}px -${W}px; background: ${dark ? '#110f1d' : '#e3ddfb'}; }
 .bg i { position: absolute; left: ${W}px; top: ${H}px; width: ${W}px; height: ${H}px; background: ${backdrop}; }
 .win { position: absolute; left: ${WIN.left}px; top: ${WIN.top}px; width: ${WIN.width}px; height: ${WIN.height}px;
-  border-radius: 12px; overflow: hidden; background: ${bar.bg}; box-shadow: ${shadow}; }
-.bar { height: ${BAR}px; display: flex; align-items: center; gap: 7px; padding: 0 14px; background: ${bar.bg}; border-bottom: 1px solid ${bar.line}; }
-.bar i { width: 11px; height: 11px; border-radius: 50%; background: ${bar.dot}; }
-.bar b { position: absolute; left: 50%; top: 7px; transform: translateX(-50%); width: 400px; height: 22px; border-radius: 11px;
-  background: ${bar.pill}; color: ${bar.text}; font: 500 12px/22px 'Geist', sans-serif; text-align: center; letter-spacing: 0.005em;
-  box-shadow: 0 0 0 1px ${bar.line}; }
-.shot { position: absolute; left: 0; top: ${BAR}px; width: ${WIN.width}px; height: ${WIN.height - BAR}px; display: block; }
+  border-radius: 12px; overflow: hidden; background: ${dark ? '#1c1e22' : '#fff'}; box-shadow: ${shadow}; }
+${FRAME_CSS}.shot { position: absolute; left: 0; top: ${FRAME_H}px; width: ${WIN.width}px; height: ${WIN.height - FRAME_H}px; display: block; }
 .cursor { position: absolute; left: 0; top: 0; width: 30px; height: 30px; transform-origin: 0 0; }
 .cursor svg { position: absolute; left: -5px; top: -3px; width: 30px; height: 36px; overflow: visible;
   filter: drop-shadow(0 2px 3px rgb(20 10 60 / .35)); transform-origin: 5px 3px; }
 .ripple { position: absolute; border-radius: 50%; border: 2px solid rgb(75 46 255 / .55); background: rgb(75 46 255 / .10); }
-.key { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 0 16px; height: 40px; border-radius: 12px;
+.key { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); padding: 0 16px; height: 38px; border-radius: 12px;
   display: flex; align-items: center; gap: 8px; font: 560 17px/1 'Geist', sans-serif; letter-spacing: 0.01em;
   color: #fff; background: rgb(24 20 40 / .78); box-shadow: 0 10px 30px -8px rgb(20 10 60 / .45), inset 0 0 0 1px rgb(255 255 255 / .12);
   backdrop-filter: blur(8px); }
@@ -199,7 +202,7 @@ ${dark ? `.key { color: #16151a; background: rgb(240 238 250 / .92); box-shadow:
 const W = ${W}, H = ${H};
 function build(layer) {
   layer.innerHTML = \`<div class="cam"><div class="bg"><i></i></div>
-    <div class="win"><div class="bar"><i></i><i></i><i></i><b>${address}</b></div><img class="shot"></div>
+    <div class="win">${frame.html}<img class="shot"></div>
     <div class="ripple"></div>
     <div class="cursor"><svg viewBox="0 0 30 36"><path d="M5 3 L5 28.5 L11.2 22.6 L15.3 31.8 L19.6 29.9 L15.6 20.9 L24.2 20.9 Z"
       fill="#16151a" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg></div></div>

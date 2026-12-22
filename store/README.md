@@ -4,6 +4,13 @@ Images for the Chrome Web Store listing, made from the real extension running on
 demo pages written for them (`demo/`), so no other site's content or branding
 appears.
 
+**The browser window.** The images and the videos below share one drawn frame,
+`chrome-frame.mjs`: desktop Chrome's default look, light and dark, measured
+against real Chrome for Testing 153 on Linux, with Chromium's own icon shapes.
+It has no Google or Chrome logo and nobody's name or photo. Each page has its
+own tab title, favicon and address there; a new demo page needs an entry in
+`PAGES`.
+
 | File | Size | Store slot |
 | --- | --- | --- |
 | `out/screenshot-1-peek.png` | 1280×800 | Screenshot 1: a peek open over an article |
@@ -41,7 +48,9 @@ ICON=path/to/128.png node store/render.mjs   # promo tiles and store icon with a
 
 `capture.mjs` serves `demo/` over https with a throwaway certificate (the
 extension moves http peeks to https) and drives a headless Chromium with the
-extension loaded, at 1440×900 and twice the pixel density.
+extension loaded, at 1440×900 and twice the pixel density. The server and the
+browser session are the videos' (`video/lib.mjs`), so a peek shows a demo
+site's name here too.
 
 ## Demo videos
 
@@ -50,8 +59,8 @@ from the real extension on the demo pages. `video/record.mjs` drives each scene
 with real pointer and keyboard input and records the screen with CDP's
 screencast at 2x density, logging the pointer path and the time of every press,
 key and camera target. `video/render.mjs` then draws the finished video: the
-window with rounded corners and a soft shadow on a lavender background (dark
-for the dark site), a camera that eases in on each action and back out, a large
+shared Chrome window (dark for the dark site) with a soft shadow on a lavender
+or dark background, a camera that eases in on each action and back out, a large
 cursor on the logged path with a press effect, and a key cap for Shift and Esc.
 
 | Scene | Page slot |
@@ -88,6 +97,9 @@ Notes:
   blurred backdrop too slowly for 60 fps. `VIDEO_GPU=off` turns it off, or set
   it to other Chromium flags. A busy machine drops frames too; the recorder
   prints each scene's frame count and longest gap.
+- The window's tabs and toolbar are drawn by the renderer, so a change to
+  `chrome-frame.mjs` needs only `render.mjs`, not a new recording. A close-up
+  either shows them whole or starts below them, never across them.
 - Each scene ends in the state it starts in and loops with a short crossfade;
   Float can't, so it crossfades for longer. The peek scenes start with the
   peek already open, which also makes a better poster.
