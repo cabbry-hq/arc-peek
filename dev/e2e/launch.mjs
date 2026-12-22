@@ -38,6 +38,7 @@ export async function launch(extDir = DEFAULT_EXT_DIR, { keepTour = false } = {}
     viewport: { width: 1400, height: 900 },
     args: [
       '--headless=new',
+      '--mute-audio',
       `--user-agent=${USER_AGENT}`,
       `--disable-extensions-except=${dir}`,
       `--load-extension=${dir}`,
