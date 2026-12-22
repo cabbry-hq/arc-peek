@@ -119,6 +119,13 @@ export async function session({ server, colorScheme = 'light', settings = BASE_S
   }
 }
 
+/**
+ * The session each page is being recorded through. Everything else asked of
+ * the page goes through it too: a second session puts the slowed animations
+ * back at full speed, when it detaches or when a peek adds its frame.
+ */
+const recording = new WeakMap();
+
 // Curves for the pointer: it starts and lands softly, like a hand.
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
@@ -183,6 +190,7 @@ export class Recorder {
 
   async start() {
     this.cdp = await this.page.context().newCDPSession(this.page);
+    recording.set(this.page, this.cdp);
     if (this.slow !== 1) await this.slowDown();
     let n = 0;
     this.writes = [];
@@ -219,6 +227,10 @@ export class Recorder {
     this.mark('out');
     await sleep(200);
     await this.cdp.send('Page.stopScreencast');
+    if (this.slow !== 1) {
+      const { playbackRate } = await this.cdp.send('Animation.getPlaybackRate');
+      if (Math.abs(playbackRate - 1 / this.slow) > 0.01) throw new Error('the animations went back to full speed while recording');
+    }
     await Promise.all(this.writes);
     // Back to real speed.
     const t0 = this.frames[0].t;
@@ -348,12 +360,13 @@ export class Recorder {
   }
 }
 
+
 /**
  * Boxes of elements inside the extension's closed shadow roots, through CDP
  * (which sees closed roots). `match(node)` gets { nodeName, attrs }.
  */
 export async function shadowBoxes(page, match) {
-  const cdp = await page.context().newCDPSession(page);
+  const cdp = recording.get(page) ?? await page.context().newCDPSession(page);
   const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
   const found = [];
   const walk = (node) => {
@@ -379,7 +392,7 @@ export async function shadowBoxes(page, match) {
       // not rendered
     }
   }
-  await cdp.detach();
+  if (cdp !== recording.get(page)) await cdp.detach();
   return boxes;
 }
 

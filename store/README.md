@@ -103,6 +103,9 @@ Notes:
   slowed together, and the timeline is brought back to real speed. A laptop on
   its low-power profile then still gives 60 frames a second. What isn't slowed
   is the demo page loading in a peek, so it paints sooner than at `SLOW=1`.
+  On a busy machine use `SLOW=6`. While recording, ask the page anything only
+  through the recorder's own DevTools session (`shadowBoxes` does): a second one
+  puts the animations back at full speed, and they'd play too fast in the video.
 - A peek is an empty sheet until its page paints. The camera must be back at 1
   before one opens: close up, that sheet fills the picture and flashes white.
   `holdOpen` in `record.mjs` does this, and `warm` caches the page first.
