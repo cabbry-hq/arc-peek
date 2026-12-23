@@ -57,7 +57,8 @@ try {
   await inExtension(() => chrome.storage.local.remove('tour-shown'));
   await update('1.6.0');
   check('their update opens the tour, once', tours(ctx).length === 1 && urls(ctx).endsWith('?updated'), urls(ctx));
-  check('in the background', await extensions.evaluate(() => document.visibilityState) === 'visible');
+  const front = await tours(ctx)[0]?.evaluate(async () => (await chrome.tabs.getCurrent()).active);
+  check('in front', front === true, front);
   check('it says why it is there', /was updated/.test(await tours(ctx)[0]?.locator('h1').first().textContent()));
   await tours(ctx)[0]?.close();
   await update('1.6.1');

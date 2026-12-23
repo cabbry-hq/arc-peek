@@ -172,11 +172,9 @@ function showTourOnce(reason: 'install' | 'update') {
   if (import.meta.env.COMMAND === 'serve') return;
   tourCheck = tourCheck.then(async () => {
     if (((await storage.getItem<number>(TOUR_SHOWN_KEY)) ?? 0) >= TOUR_EDITION) return;
-    const updated = reason === 'update';
-    // An update arrives while someone is busy with something else: its tab waits in the background.
+    // In front after an update too: people who had the extension before don't know what is new.
     await browser.tabs.create({
-      url: browser.runtime.getURL(updated ? '/tour.html?updated' : '/tour.html'),
-      active: !updated,
+      url: browser.runtime.getURL(reason === 'update' ? '/tour.html?updated' : '/tour.html'),
     });
     await storage.setItem(TOUR_SHOWN_KEY, TOUR_EDITION);
   }).catch((error) => console.warn('[Arc Peek] could not open the tour', error));
