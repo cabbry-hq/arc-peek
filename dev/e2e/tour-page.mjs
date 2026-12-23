@@ -33,16 +33,24 @@ export const readTour = async () => {
   };
 };
 
-/** The steps in order, with how each shows the peek. */
+/**
+ * The cards in order: title, how the peek shows, and what the user does at the
+ *  lit spot (how many clicks, a hold on a link, or a drag); nothing to do means Next.
+ */
 export const STEPS = [
-  ['Look inside a link', 'none'],
+  ['Look inside a link', 'none', 'link'],
   ['This is a peek', 'sheet'],
   ['Browse in it like in a tab', 'sheet'],
+  ['Open the menu', 'sheet', 1],
   ['Take the page with you', 'sheet menu'],
-  ['Make it the size you like', 'sheet'],
-  ['Give the page more room', 'sheet strip'],
-  ['Keep it open while you read', 'floating'],
-  ['Set it aside for later', 'mini'],
-  ['Open a few at once', 'mini'],
-  ['Close it and carry on', 'floating'],
+  ['Make it the size you like', 'sheet', 'drag'],
+  ['Give the page more room', 'sheet', 2],
+  ['Bring the title bar back', 'sheet strip', 2],
+  ['Float the peek', 'sheet', 1],
+  ['Keep it open while you read', 'floating', 'drag'],
+  ['Set it aside for later', 'floating', 2],
+  ['Open another one', 'mini', 'link'],
+  ['Close it', 'sheet', 1],
+  ['The first one is still here', 'mini', 1],
+  ['Pick up where you left off', 'floating'],
 ];

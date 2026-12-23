@@ -7,6 +7,8 @@ export interface PeekState {
   compact: boolean;
   /** Its menu is open. */
   menu: boolean;
+  /** Its size and place, as last let go of. */
+  box: string;
   /** Goes up each time a peek comes on top, which puts it over the spotlight. */
   shown: number;
 }
@@ -15,6 +17,7 @@ export type Rect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
 /** Back to front. */
 let peeks: { dialog: HTMLDialogElement; remote: PeekRemote }[] = [];
 let shown = 0;
+let box = '';
 
 /** Called for each peek as it opens or comes to the front. */
 export function peekShown(dialog: HTMLDialogElement, remote: PeekRemote) {
@@ -33,17 +36,23 @@ function front() {
 }
 export const currentPeek = (): HTMLDialogElement | null => front()?.dialog ?? null;
 export const posePeek = (pose: PeekPose) => front()?.remote.pose(pose);
+export const closePeek = () => void front()?.remote.close();
 export function closePeeks() {
   for (const { remote } of peeks) void remote.close();
 }
 
 function read(): PeekState {
   const dialog = currentPeek();
-  if (!dialog) return { mode: 'none', compact: false, menu: false, shown };
+  if (!dialog) return { mode: 'none', compact: false, menu: false, box, shown };
+  if (!dialog.classList.contains('resizing')) {
+    const { style } = dialog.querySelector<HTMLElement>('.stage')!;
+    box = [dialog.style.getPropertyValue('--peek-w'), dialog.style.getPropertyValue('--peek-h'), style.width, style.height, style.transform].join();
+  }
   return {
     mode: (dialog.dataset.tile as 'floating' | 'mini' | undefined) ?? 'sheet',
     compact: dialog.hasAttribute('data-compact'),
     menu: !!dialog.querySelector('.menu:not([hidden])'),
+    box,
     shown,
   };
 }
@@ -63,7 +72,7 @@ export function usePeekState(): PeekState {
   const [state, setState] = useState(read);
   useFrame(() => {
     const next = read();
-    if (next.mode !== state.mode || next.compact !== state.compact || next.menu !== state.menu || next.shown !== state.shown) setState(next);
+    if (next.mode !== state.mode || next.compact !== state.compact || next.menu !== state.menu || next.box !== state.box || next.shown !== state.shown) setState(next);
   });
   return state;
 }

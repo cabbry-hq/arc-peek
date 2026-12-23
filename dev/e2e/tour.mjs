@@ -1,5 +1,5 @@
-// The tour, in Chromium: opens by itself after an install, and Next walks
-// through the whole product, putting the peek in each state it talks about.
+// The tour, in Chromium: opens by itself after an install, and the user
+// does each thing at the lit spot; then once more with the card's button alone.
 import { check, launch, serviceWorker, SHOTS_DIR } from './launch.mjs';
 import { readTour, STEPS } from './tour-page.mjs';
 
@@ -12,8 +12,7 @@ try {
   check('a new install opens the tour', !!page);
   if (scheme) await page.emulateMedia({ colorScheme: scheme });
   await page.setViewportSize({ width: 1440, height: 900 });
-  const settings = () => sw.evaluate(async () => JSON.stringify((await chrome.storage.sync.get('settings')).settings ?? null));
-  const before = await settings();
+  const settings = () => sw.evaluate(async () => (await chrome.storage.sync.get('settings')).settings);
   const press = async (name) => {
     const { x, y } = (await page.evaluate(readTour)).buttons[name];
     await page.mouse.click(x, y);
@@ -38,30 +37,54 @@ try {
     await page.screenshot({ path: `${SHOTS_DIR}/tour-${scheme ?? 'light'}-${n}.png` });
   };
 
+  const act = async (how) => {
+    if (!how) return press('Next');
+    const { x, y } = (await page.evaluate(readTour)).target;
+    await page.mouse.move(x, y);
+    if (how === 2) return page.mouse.dblclick(x, y);
+    await page.mouse.down();
+    if (how === 'link') await page.waitForTimeout(800);
+    if (how === 'drag') await page.mouse.move(x - 60, y + 20, { steps: 5 });
+    await page.mouse.up();
+  };
   for (const [n, each] of STEPS.entries()) {
     await step(each, n + 1);
+    const { buttons } = await page.evaluate(readTour);
+    check(`${each[0]}: ${each[2] ? 'waits for the user' : 'has Next'}`, each[2] === 'drag' || !!each[2] !== ('Next' in buttons || 'Finish' in buttons), Object.keys(buttons).join());
     if (n === 1) check('the page shows in the peek', page.frames().some((f) => f.url().includes('wikipedia.org')));
-    if (n < STEPS.length - 1) await press(n === 0 ? 'Open it for me' : 'Next');
-  }
-  // All the way back, then on with Enter alone.
-  for (let n = STEPS.length - 2; n > 0; n--) {
-    await press('Back');
-    await page.waitForTimeout(500);
-    const now = await page.evaluate(readTour);
-    check(`back to: ${STEPS[n][0]}`, now.title === STEPS[n][0] && now.peek === STEPS[n][1], now.title, now.peek);
-  }
-  for (const [title, peek] of STEPS.slice(2)) {
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(600);
-    const now = await page.evaluate(readTour);
-    check(`Enter: ${title}`, now.title === title && now.peek === peek, now.title, now.peek);
+    if (n < STEPS.length - 1) await act(each[2]);
   }
   await press('Finish');
   await page.waitForTimeout(400);
   const end = await page.evaluate(readTour);
   check('the end, with no peek left', end.title === 'That’s the tour' && end.peek === 'none', end.title, end.peek);
-  check('no setting changed', (await settings()) === before, await settings());
+  const { compactBar, width } = await settings();
+  check('the title bar setting is as it was, the size as dragged', compactBar === false && width < 88, compactBar, width);
   await page.screenshot({ path: `${SHOTS_DIR}/tour-${scheme ?? 'light'}-end.png`, fullPage: true });
+  await page.getByText('Take it again').click();
+  // Stuck? The button does it. And Back undoes it.
+  for (const [n, [title, peek, how]] of STEPS.entries()) {
+    await page.waitForTimeout(700);
+    const now = await page.evaluate(readTour);
+    check(`shown: ${title}`, now.title === title && now.peek === peek, now.title, now.peek);
+    if (n === STEPS.length - 1) break;
+    if (title === 'Keep it open while you read') {
+      for (const [back, was] of [['Float the peek', 'sheet'], ['Bring the title bar back', 'sheet strip']]) {
+        await press('Back');
+        await page.waitForTimeout(600);
+        const at = await page.evaluate(readTour);
+        check(`back to: ${back}`, at.title === back && at.peek === was, at.title, at.peek);
+      }
+      for (let i = 0; i < 2; i++) {
+        await press('Show me');
+        await page.waitForTimeout(700);
+      }
+      check('and on again', (await page.evaluate(readTour)).title === title);
+    }
+    await press(n === 0 ? 'Open it for me' : how && how !== 'drag' ? 'Show me' : 'Next');
+  }
+  await press('Finish');
+  await page.waitForTimeout(300);
   await page.getByText('Take it again').click();
   await page.waitForTimeout(300);
   await press('Skip');

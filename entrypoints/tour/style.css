@@ -42,6 +42,13 @@
   outline: 2px solid var(--ring);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
 }
+/* Something to do here. */
+.target[data-task] {
+  animation: target-pulse 1.1s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
+}
+@keyframes target-pulse {
+  to { box-shadow: 0 0 0 8px color-mix(in oklab, var(--ring) 12%, transparent); }
+}
 
 .card {
   position: absolute;
@@ -71,6 +78,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .target[data-task] { animation: none; }
   .step { animation-name: step-fade; }
 }
 @keyframes step-fade {

@@ -72,8 +72,11 @@ export const focusNext = () => mount.querySelector<HTMLElement>('[data-next]')?.
  * layer above that. This is a popover, so it goes over the peek, and only the
  * card takes clicks.
  */
-export function Spotlight({ card: step, peek, count, next, onNext, onBack, onSkip }: {
+export function Spotlight({ card: step, detail, task, peek, count, next, onNext, onBack, onSkip }: {
   card: Card;
+  detail: string;
+  /** The user is to do something: the target asks for it, and the button only helps out. */
+  task: boolean;
   peek: PeekState;
   count: string;
   next: string;
@@ -103,7 +106,7 @@ export function Spotlight({ card: step, peek, count, next, onNext, onBack, onSki
 
   useEffect(() => {
     glide.current = { from: drawn.current, since: performance.now() };
-  }, [step.title]);
+  }, [step.title, detail]);
 
   // The peek moves on its own (it grows, floats, is dragged), so this is drawn
   // from where things are in each frame, straight to the DOM.
@@ -135,19 +138,19 @@ export function Spotlight({ card: step, peek, count, next, onNext, onBack, onSki
   return createPortal(
     <div ref={root} popover="manual" className={cn('spotlight font-sans text-foreground', dark && 'dark')} data-lost="">
       <svg className="dim" aria-hidden="true"><path ref={dim} fillRule="evenodd" /></svg>
-      <div ref={ring} className="target" />
+      <div ref={ring} className="target" data-task={task || undefined} />
       <div ref={card} className="card w-[340px] rounded-2xl border border-border bg-popover text-popover-foreground">
         <div ref={arrow} className="arrow border-border bg-popover" />
         <div key={step.title} role="status" className="step flex flex-col gap-1 px-5 pt-4">
           <p className="text-[16px] font-semibold tracking-[-0.01em]">{step.title}</p>
-          <p className="text-[14px] leading-[1.5] text-pretty text-muted-foreground">{step.detail}</p>
+          <p className="text-[14px] leading-[1.5] text-pretty text-muted-foreground">{detail}</p>
         </div>
         <div className="flex items-center gap-1.5 px-5 pt-4 pb-4">
           <span className="text-[13px] text-muted-foreground tabular-nums">{count}</span>
           {onSkip && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onSkip}>Skip</Button>}
           <span className="flex-1" />
-          {onBack && <Button variant="outline" size="sm" onClick={onBack}>Back</Button>}
-          <Button data-next size="sm" onClick={onNext}>{next}</Button>
+          {onBack && <Button variant="ghost" size="sm" onClick={onBack}>Back</Button>}
+          <Button data-next={task ? undefined : ''} variant={task ? 'outline' : 'default'} size="sm" onClick={onNext}>{next}</Button>
         </div>
       </div>
     </div>,

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { getSettings, updateSettings, watchSettings, type Settings } from '@/utils/settings';
-import { closePeeks, openPeek, posePeek, usePeekState } from './peek-state';
+import { closePeek, closePeeks, posePeek, usePeekState } from './peek-state';
 import { focusNext, Spotlight } from './Spotlight';
-import { inPose, openCard, practiceLink, STEPS } from './steps';
+import type { PeekPose } from '../content/run';
+import { inPose, menuCard, openCard, openLink, STEPS, type Step } from './steps';
 
 type View = 'steps' | 'done' | 'skipped';
 
@@ -33,43 +34,67 @@ export default function Tour() {
   );
 }
 
+/** How the peek shows during a step, or once its task is done. */
+const poseOf = ({ start, task }: Step, done: boolean): PeekPose => (done && task && task.done !== 'dragged' ? task.done : start);
+
 function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () => void; onSkip: () => void }) {
   const peek = usePeekState();
-  /** The step in STEPS; -1 before the first peek is open. */
-  const [index, setIndex] = useState(-1);
-  /** The peek has been in this step's pose: from then on, a change is the user's own doing. */
-  const posed = useRef(false);
+  /** The step in STEPS (-1 before the first peek is open), and whether its task is done. */
+  const [{ index, done }, setAt] = useState({ index: -1, done: false });
+  /** The peek has been as the step wants it: from then on, a change is the user's own doing. */
+  const settled = useRef(false);
+  /** Its size and place then. */
+  const box = useRef('');
   const open = peek.mode !== 'none';
   const step = STEPS[index];
   const last = index === STEPS.length - 1;
+  const task = open && !done ? step?.task : undefined;
   useBarAsItWas(settings);
   useEffect(() => closePeeks, []);
 
-  // Each step shows the peek its own way, also after the user opened it again.
+  // Also after the user opened it again. A task just done is left as the user
+  // made it; posing it again only keeps the menu open beside the card.
   useEffect(() => {
     if (!open || !step) return;
-    posed.current = false;
-    posePeek(step.pose);
+    settled.current = false;
+    posePeek(poseOf(step, done));
     focusNext();
-  }, [open, step]);
+  }, [open, step, done]);
 
-  // Whoever tries things by hand is followed: opening the peek, closing it at
-  // the end, or doing what the next step is about.
   useEffect(() => {
     if (!step) {
-      if (open) setIndex(0);
-    } else if (inPose(peek, step.pose)) {
-      posed.current = true;
-    } else if (posed.current) {
-      if (last && !open) onDone();
-      else if (!last && inPose(peek, STEPS[index + 1]!.pose)) setIndex(index + 1);
+      if (open) setAt({ index: 0, done: false });
+      return;
     }
-  }, [peek, open, step, index, last, onDone]);
+    /** Past the task of the step at `i`: its card, or the step after. */
+    const after = (i: number) => setAt(STEPS[i]!.card ? { index: i, done: true } : { index: i + 1, done: false });
+    if (inPose(peek, poseOf(step, done))) {
+      if (!settled.current) box.current = peek.box;
+      else if (task?.done === 'dragged' && peek.box !== box.current) after(index);
+      settled.current = true;
+      return;
+    }
+    if (!settled.current) return;
+    if (!open) {
+      // Closing was the task, or there is nothing left to show.
+      if (step.task?.show === closePeek || last) onDone();
+      return;
+    }
+    if (task && task.done !== 'dragged') {
+      if (inPose(peek, task.done)) after(index);
+    } else if (!last) {
+      // Ahead of the card: the next step's task is done, or its start is reached.
+      const next = STEPS[index + 1]!;
+      if (next.task && next.task.done !== 'dragged' && inPose(peek, next.task.done)) after(index + 1);
+      else if (inPose(peek, next.start)) setAt({ index: index + 1, done: false });
+    }
+  }, [peek, open, step, index, done, task, last, onDone]);
 
-  const link = () => practiceLink()!;
-  const next = !open ? () => openPeek(link().href, link().getBoundingClientRect())
-    : last ? onDone
-      : () => setIndex(index + 1);
+  const next = !open ? () => openLink(0)
+    : task && task.done !== 'dragged' ? (task.show ?? (() => posePeek(task.done as PeekPose)))
+      : last ? onDone
+        : () => setAt({ index: index + 1, done: false });
+  const card = (open && (task?.item && peek.menu ? { ...task, ...menuCard(task.item) } : task ?? step?.card)) || openCard(settings, index >= 0);
 
   return (
     <>
@@ -92,13 +117,15 @@ function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () =>
         </p>
       </article>
       <Spotlight
-        card={open && step ? step : openCard(settings, index >= 0)}
+        card={card}
+        detail={typeof card.detail === 'string' ? card.detail : card.detail(settings)}
+        task={!open || !!task}
         peek={peek}
         count={`${index + 2} of ${STEPS.length + 1}`}
-        next={!open ? 'Open it for me' : last ? 'Finish' : 'Next'}
+        next={!open ? 'Open it for me' : task && task.done !== 'dragged' ? 'Show me' : last ? 'Finish' : 'Next'}
         onNext={next}
-        onBack={open && index > 0 ? () => setIndex(index - 1) : undefined}
-        onSkip={last ? undefined : onSkip}
+        onBack={open && index > 0 ? () => setAt({ index: index - (step?.back ?? 1), done: false }) : undefined}
+        onSkip={last && !task ? undefined : onSkip}
       />
     </>
   );

@@ -1,4 +1,4 @@
-// The tour in Firefox: a hold opens the peek, then Next walks to the end.
+// The tour in Firefox: every step done at the lit spot, to the end.
 // Peeks the tour's own Wikipedia link, so it needs the network.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { check } from './launch.mjs';
@@ -12,13 +12,11 @@ try {
   await ff.openExtensionPage('/tour.html');
   await ff.classic('POST', '/window/rect', { width: 1440, height: 1000 });
   const state = () => ff.run(readTour);
-  const press = async (at, ms = 0) => {
+  const press = async (at, ms = 0, times = 1, drag = 0) => {
     await sleep(900);
     const { x, y } = at(await state());
-    const actions = [
-      { type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y) },
-      { type: 'pointerDown', button: 0 }, { type: 'pause', duration: ms }, { type: 'pointerUp', button: 0 },
-    ];
+    const actions = [{ type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y) }];
+    for (let i = 0; i < times; i++) actions.push({ type: 'pointerDown', button: 0 }, { type: 'pause', duration: ms }, ...(drag ? [{ type: 'pointerMove', duration: 200, x: Math.round(x) - drag, y: Math.round(y) + 20 }] : []), { type: 'pointerUp', button: 0 });
     await ff.classic('POST', '/actions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }] });
   };
   const expect = async ([title, peek]) => {
@@ -30,14 +28,12 @@ try {
     }
     check(title, now.title === title && now.peek === peek, now.title, now.peek);
   };
-  await expect(STEPS[0]);
-  await press((now) => now.target, 800);
-  await expect(STEPS[1]);
-  for (const step of STEPS.slice(2)) {
-    await press((now) => now.buttons.Next);
+  for (const step of STEPS) {
     await expect(step);
+    const [title, , how] = step;
+    if (how) await press((now) => now.target, how === 'link' ? 800 : 0, how === 2 ? 2 : 1, how === 'drag' ? 60 : 0);
+    else await press((now) => now.buttons[title === STEPS.at(-1)[0] ? 'Finish' : 'Next']);
   }
-  await press((now) => now.bar['.actions [data-action="close"]']);
   await expect(['That’s the tour', 'none']);
 } finally {
   await ff.close();

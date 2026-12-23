@@ -7,8 +7,8 @@ const [extDir, only] = process.argv.slice(2);
 const WIKI = 'https://en.wikipedia.org/**';
 
 const scenarios = {
-  // The features the tour talks about, used on the peek itself: it follows.
-  async 'by hand'(t) {
+  // Ahead of the tour, or not quite what it asked: it follows, or waits.
+  async 'own way'(t) {
     await t.open({});
     await t.expect('Look inside a link');
     const { target } = await t.settled();
@@ -22,45 +22,41 @@ const scenarios = {
     await t.on('.more');
     await t.expect('Take the page with you', 'sheet menu');
     await t.page.keyboard.press('Escape').catch(() => {});
-    await t.expect('Make it the size you like');
+    await t.expect('Make it the size you like', 'sheet');
     await t.on('.actions', { count: 2, dx: 110 });
-    await t.expect('Give the page more room', 'sheet strip');
+    await t.expect('Bring the title bar back', 'sheet strip');
+    t.check('the title bar setting is changed for now', await t.compactBar());
     await t.on('.dots');
     await t.page.waitForTimeout(500);
-    t.check('one click on the strip opens the menu', (await t.state()).peek === 'sheet strip menu', (await t.state()).peek);
-    await t.press('Next', 2); // the first press closes the menu
+    t.check('one click on the strip opens the menu, and the step waits', (await t.state()).peek === 'sheet strip menu' && (await t.state()).title === 'Bring the title bar back');
+    await t.page.keyboard.press('Escape').catch(() => {});
+    await t.on('.dots', { count: 2 });
+    await t.expect('Float the peek', 'sheet');
+    // The long way, through the menu: the item to choose lights up.
+    await t.on('.more');
+    await t.page.waitForTimeout(400);
+    t.check('points at the item in the menu', /Float in a corner/.test((await t.settled()).detail), (await t.state()).detail);
+    await t.shot('menu-item');
+    const item = (await t.state()).target;
+    await t.page.mouse.click(item.x, item.y);
     await t.expect('Keep it open while you read', 'floating');
-    t.check('the title bar setting is changed for now', await t.compactBar());
     await t.on('.handle-left', { count: 2 });
-    await t.expect('Set it aside for later', 'mini');
+    await t.expect('Open another one', 'mini');
     await t.on('.stage');
     await t.page.waitForTimeout(600);
-    t.check('a click brings it back', (await t.state()).peek === 'floating');
-    await t.press('Next');
-    await t.expect('Open a few at once', 'mini');
-    const second = (await t.settled()).target;
-    await t.hold(second.x, second.y);
-    await t.page.waitForTimeout(800);
-    t.check('another peek opens', (await t.state()).peek === 'sheet strip', (await t.state()).peek);
-    t.check('and is lit', (await t.state()).target.y > 250);
-    await t.shot('second');
-    await t.press('Next');
-    await t.expect('Close it and carry on', 'floating');
-    t.check('the card is over both', (await t.settled()).clickable);
-    await t.shot('two');
-    await t.on('.actions [data-action="close"]');
-    await t.page.waitForTimeout(400);
-    t.check('one is left', (await t.state()).peek !== 'none');
-    await t.press('Finish');
-    await t.expect('That’s the tour', 'none');
-    await t.page.waitForTimeout(300);
-    t.check('the title bar setting is back', !(await t.compactBar()));
+    t.check('the thumbnail opened early: the step waits', (await t.state()).peek === 'floating' && (await t.state()).title === 'Open another one');
+    await t.press('Show me');
+    await t.expect('Close it', 'sheet');
+    await t.page.keyboard.press('Escape').catch(() => {});
+    await t.page.waitForTimeout(500);
+    await t.shot('early');
+    t.check('goes on with the first', (await t.state()).peek !== 'none', (await t.state()).title, (await t.state()).peek);
   },
   async compact(t) {
     await t.open({ compactBar: true });
     await t.press('Open it for me');
     await t.expect('This is a peek', 'sheet strip');
-    await t.walk(2);
+    await t.walk(1);
     t.check('the setting is as it was', await t.compactBar());
   },
   async offline(t) {
@@ -73,22 +69,22 @@ const scenarios = {
     await t.page.waitForTimeout(1500);
     await t.shot('message');
     t.check('opens no window', t.ctx.pages().length === pages);
-    await t.walk(2);
+    await t.walk(1);
   },
   async closed(t) {
     await t.open({});
     await t.press('Open it for me');
     await t.expect('This is a peek');
-    for (const n of [2, 3, 4, 5, 6]) {
-      await t.press('Next');
-      await t.expect(...STEPS[n]);
-    }
+    await t.press('Next');
+    await t.expect('Browse in it like in a tab');
+    await t.press('Next');
+    await t.expect('Open the menu');
     await t.page.keyboard.press('Escape').catch(() => {});
     await t.expect('The peek is closed', 'none');
     t.check('the card points at the link', (await t.settled()).lit && (await t.state()).clickable);
     await t.shot('closed');
     await t.press('Open it for me');
-    await t.expect('Keep it open while you read', 'floating');
+    await t.expect('Open the menu', 'sheet');
     await t.press('Skip');
     await t.expect('Arc Peek gestures', 'none');
   },
@@ -161,15 +157,22 @@ async function run(name, scenario) {
         await t.page.mouse.click(x, y);
       }
     },
-    /** From step `from` to the end with Next, each with the peek as it should be. */
+    /** From the step at `from` to the end, each thing done at the lit spot. */
     async walk(from) {
-      for (const each of STEPS.slice(from)) {
-        await t.press('Next');
-        await t.expect(...each);
-        const { card, view, clickable } = await t.settled();
+      for (const [title, peek, how] of STEPS.slice(from)) {
+        await t.expect(title, title === 'This is a peek' ? undefined : peek);
+        const { card, view, clickable, target } = await t.settled();
         t.check('  its card fits', clickable && card.left >= 0 && card.top >= 0 && card.right <= view.width && card.bottom <= view.height);
+        if (how === 'link') await t.hold(target.x, target.y);
+        else if (how === 'drag') {
+          await t.page.mouse.move(target.x, target.y);
+          await t.page.mouse.down();
+          await t.page.mouse.move(target.x - 60, target.y + 20, { steps: 5 });
+          await t.page.mouse.up();
+        } else if (how === 2) await t.page.mouse.dblclick(target.x, target.y);
+        else if (how) await t.page.mouse.click(target.x, target.y);
+        else await t.press(title === STEPS.at(-1)[0] ? 'Finish' : 'Next');
       }
-      await t.press('Finish');
       await t.expect('That’s the tour', 'none');
     },
     async on(part, { count = 1, dx } = {}) {
