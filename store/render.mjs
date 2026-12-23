@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../dev/e2e/node_modules/playwright/index.mjs';
+import { chromeFrame, FRAME_CSS } from './chrome-frame.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RAW = path.join(here, 'raw');
@@ -26,9 +27,8 @@ const points = JSON.parse(fs.readFileSync(path.join(RAW, 'points.json'), 'utf8')
 const uri = (file) => `data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
 const raw = (name) => uri(path.join(RAW, `${name}.png`));
 
-// The capture is 1440x900 CSS px; on the canvas the window is WIN_W wide.
+// The capture is 1440 CSS px wide.
 const CAP_W = 1440;
-const CAP_H = 900;
 
 const BRAND = '#4b2eff';
 const base = `
@@ -45,29 +45,28 @@ body {
   position: relative;
 }
 h1 {
-  position: absolute; left: 0; right: 0; top: 52px;
+  position: absolute; left: 0; right: 0; top: 44px;
   text-align: center; font-size: 42px; line-height: 1.1; font-weight: 640; letter-spacing: -0.025em;
 }
 .win {
-  position: absolute; border-radius: 14px; overflow: hidden; background: #fff;
-  box-shadow: 0 1px 0 rgb(255 255 255 / 0.5) inset, 0 30px 80px rgb(16 6 90 / 0.45), 0 8px 24px rgb(16 6 90 / 0.3);
+  position: absolute; border-radius: 10px; overflow: hidden; background: #fff;
+  box-shadow: 0 30px 80px rgb(16 6 90 / 0.45), 0 8px 24px rgb(16 6 90 / 0.3);
 }
-.bar { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #ececf1; }
-.bar i { width: 11px; height: 11px; border-radius: 50%; background: #c9c9d2; }
-.bar b { margin: 0 auto; width: 38%; height: 20px; border-radius: 10px; background: #fff; }
-.win.dark { background: #1c1c22; }
-.win.dark .bar { background: #2a2a31; }
-.win.dark .bar i { background: #4a4a55; }
-.win.dark .bar b { background: #1c1c22; }
-.win img { display: block; width: 100%; }
-`;
+.win.dark { background: #1c1e22; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 30px 80px rgb(16 6 90 / 0.45), 0 8px 24px rgb(16 6 90 / 0.3); }
+.win .page { display: block; width: 100%; }
+${FRAME_CSS}`;
 
-/** A window holding a capture: returns its HTML and where capture point (x, y) lands. */
-function windowAt({ img, left, top, width, dark = false }) {
+/**
+ * A browser window at `address` holding a capture: returns its HTML and where
+ * capture point (x, y) lands. The browser's own bars are drawn a little larger
+ * than the page (`bars`), so the tab and address can be read at listing size.
+ */
+function windowAt({ img, address, left, top, width, bars = 0.85, dark = false }) {
   const scale = width / CAP_W;
+  const frame = chromeFrame({ address, theme: dark ? 'dark' : 'light', width, scale: bars });
   const html = `<div class="win${dark ? ' dark' : ''}" style="left:${left}px;top:${top}px;width:${width}px">
-    <div class="bar"><i></i><i></i><i></i><b></b></div><img src="${img}"></div>`;
-  const at = (p) => ({ x: left + p.x * scale, y: top + 34 + p.y * scale });
+    ${frame.html}<img class="page" src="${img}"></div>`;
+  const at = (p) => ({ x: left + p.x * scale, y: top + frame.height + p.y * scale });
   return { html, at, scale };
 }
 
@@ -75,18 +74,20 @@ function screenshot(title, body) {
   return { width: 1280, height: 800, html: `<style>${base}</style><h1>${title}</h1>${body}` };
 }
 
-const WIN = { left: 100, top: 142, width: 1080 };
+const WIN = { left: 100, top: 124, width: 1080 };
+const ARTICLE = 'margin.example/article.html';
+const SETTINGS = 'Arc Peek: Link preview';
 
 const assets = {};
 
 assets['screenshot-1-peek'] = screenshot(
   'Preview links without leaving the page',
-  windowAt({ img: raw('hero'), ...WIN }).html,
+  windowAt({ img: raw('hero'), address: ARTICLE, ...WIN }).html,
 );
 
 {
   // The ring, magnified in a circle beside it, from the 6x close-up.
-  const w = windowAt({ img: raw('hold'), ...WIN });
+  const w = windowAt({ img: raw('hold'), address: ARTICLE, ...WIN });
   const p = w.at(points.hold);
   const R = 118;
   const cx = p.x + 250;
@@ -105,17 +106,17 @@ assets['screenshot-1-peek'] = screenshot(
 
 assets['screenshot-3-dark'] = screenshot(
   'At home on light and dark sites',
-  windowAt({ img: raw('dark'), ...WIN, dark: true }).html,
+  windowAt({ img: raw('dark'), address: 'nightsky.example/sky.html', ...WIN, dark: true }).html,
 );
 
 assets['screenshot-4-tiles'] = screenshot(
   'Float a peek and keep reading',
-  windowAt({ img: raw('tiles'), ...WIN }).html,
+  windowAt({ img: raw('tiles'), address: ARTICLE, ...WIN }).html,
 );
 
 {
-  const back = windowAt({ img: raw('settings-light'), left: 70, top: 150, width: 760 });
-  const front = windowAt({ img: raw('settings-dark'), left: 450, top: 250, width: 760, dark: true });
+  const back = windowAt({ img: raw('settings-light'), address: SETTINGS, left: 70, top: 132, width: 760, bars: 0.7 });
+  const front = windowAt({ img: raw('settings-dark'), address: SETTINGS, left: 450, top: 232, width: 760, bars: 0.7, dark: true });
   assets['screenshot-5-settings'] = screenshot('Pick the trigger, size and look', back.html + front.html);
 }
 

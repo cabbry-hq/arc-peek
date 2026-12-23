@@ -49,9 +49,12 @@ const STRIPPED_RESPONSE_HEADERS = [
  * the site shows in its own tabs, so it keeps its CSP unless that CSP forbids
  * framing.
  *
- * Fixed ids, which the per-peek rules never take (see allowFramingInTab). Chrome
- * only: Firefox ties a worker's requests to no tab in the same way, but has no
- * header conditions.
+ * Firefox ties a worker's requests to no tab in the same way, and also the page
+ * load itself when the worker answers it with a navigation preload (YouTube).
+ * It has no header conditions, so there only X-Frame-Options is removed: taking
+ * the whole CSP off would leave the site's own tabs without it.
+ *
+ * Fixed ids, which the per-peek rules never take (see allowFramingInTab).
  */
 const WORKER_RULE_IDS = { frameOptions: 2_147_483_000, csp: 2_147_483_001 } as const;
 const WORKER_RULE_ID_SET = new Set<number>(Object.values(WORKER_RULE_IDS));
@@ -80,8 +83,8 @@ const FIREFOX_ERRORS: Record<string, string> = {
   // NS_BINDING_ABORTED. Firefox also reports it for every cross-origin frame
   // just before it moves the load to the site's own process, then commits.
   'Error code 2152398850': 'net::ERR_ABORTED',
-  'Error code 2153381986': 'net::ERR_BLOCKED_BY_RESPONSE', // X-Frame-Options
-  'Error code 2153381984': 'net::ERR_BLOCKED_BY_CSP', // CSP frame-ancestors
+  'Error code 2153381984': 'net::ERR_BLOCKED_BY_RESPONSE', // X-Frame-Options
+  'Error code 2153381986': 'net::ERR_BLOCKED_BY_CSP', // CSP frame-ancestors
   // NS_ERROR_CONTENT_BLOCKED: a content policy, the host page's frame-src among them.
   'Error code 2153644038': 'net::ERR_BLOCKED_BY_CSP',
   'Error code 2152398879': 'net::ERR_TOO_MANY_REDIRECTS', // NS_ERROR_REDIRECT_LOOP
@@ -149,6 +152,34 @@ const peekWindowKey = (windowId: number) => `session:peek-window:${windowId}` as
 /** Fallback tabs opened in split view, so Escape can close them (and nothing else). */
 const splitTabKey = (tabId: number) => `session:peek-split:${tabId}` as const;
 type PeekFrame = { id: string; url: string };
+/** `temporary`: Firefox, for an add-on loaded from about:debugging. */
+type InstalledDetails = Browser.runtime.InstalledDetails & { temporary?: boolean };
+
+/**
+ * The tour's edition, not the extension's version. Everyone sees each edition
+ * once, on install or with the update that brings it. Raise it only when a
+ * release has something the tour should show people who already took it: every
+ * user then gets a tab. Leave it alone and updates open nothing.
+ */
+const TOUR_EDITION = 1;
+/** The last edition this browser opened. Missing before the tour existed (up to 1.5.2). */
+const TOUR_SHOWN_KEY = 'local:tour-shown';
+/** One at a time: onInstalled and onStartup can fire together. */
+let tourCheck: Promise<unknown> = Promise.resolve();
+
+function showTourOnce(reason: 'install' | 'update') {
+  // Not a dev copy: it is installed again and again.
+  if (import.meta.env.COMMAND === 'serve') return;
+  tourCheck = tourCheck.then(async () => {
+    if (((await storage.getItem<number>(TOUR_SHOWN_KEY)) ?? 0) >= TOUR_EDITION) return;
+    // In front after an update too: people who had the extension before don't know what is new.
+    await browser.tabs.create({
+      url: browser.runtime.getURL(reason === 'update' ? '/tour.html?updated' : '/tour.html'),
+    });
+    await storage.setItem(TOUR_SHOWN_KEY, TOUR_EDITION);
+  }).catch((error) => console.warn('[Arc Peek] could not open the tour', error));
+  return tourCheck;
+}
 
 export default defineBackground(() => {
   // No popup: the toolbar icon opens the settings page in a tab (or focuses it).
@@ -161,7 +192,7 @@ export default defineBackground(() => {
   // mid-release) is dropped whenever the worker starts.
   void dropOrphanRules();
 
-  browser.runtime.onInstalled.addListener(async () => {
+  browser.runtime.onInstalled.addListener(async ({ reason, temporary }: InstalledDetails) => {
     await migrateLegacySettings();
     // Rules from an older version would have different ids/shape; start clean.
     const stale = await browser.declarativeNetRequest.getSessionRules();
@@ -174,7 +205,10 @@ export default defineBackground(() => {
       title: 'Peek link',
       contexts: ['link', 'image'],
     });
+    if (!temporary && (reason === 'install' || reason === 'update')) await showTourOnce(reason);
   });
+  // An update can go in while no window is open; the tour then waits for the next start.
+  browser.runtime.onStartup.addListener(() => void showTourOnce('update'));
 
   browser.runtime.onMessage.addListener((message: ToBackground, sender, sendResponse) => {
     handleMessage(message, sender).then(sendResponse, (error) => {
@@ -719,7 +753,7 @@ async function allowInitiator(tabId: number, peekId: string, hostname: string) {
       addRules: [{ ...rule, condition: { ...rule.condition, initiatorDomains } }],
     });
   }).catch((error) => console.error('[Arc Peek] could not point the header rule at the page', error));
-  // Service workers (Chromium) follow the site shown now.
+  // The service worker rules follow the site shown now.
   if ((await storage.getItem<string>(hostKey(tabId, peekId))) !== hostname) {
     await storage.setItem(hostKey(tabId, peekId), hostname);
     await updateWorkerRules();
@@ -731,7 +765,6 @@ async function allowInitiator(tabId: number, peekId: string, hostname: string) {
  * peeks open now, or removes them when none is. Runs one at a time.
  */
 function updateWorkerRules() {
-  if (import.meta.env.FIREFOX) return Promise.resolve();
   return inTab(WORKER_QUEUE, async () => {
     const all = await browser.storage.session.get(null);
     const hosts = [
@@ -756,7 +789,10 @@ function updateWorkerRules() {
     const condition: Rule['condition'] = {
       tabIds: [-1],
       requestDomains: hosts,
-      resourceTypes: ['xmlhttprequest', 'other'],
+      // Firefox: a worker's navigation preload for a frame is a sub_frame request of no tab.
+      resourceTypes: import.meta.env.FIREFOX
+        ? ['sub_frame', 'xmlhttprequest', 'other']
+        : ['xmlhttprequest', 'other'],
     };
     const removeHeader = (header: string): Rule['action'] => ({
       type: 'modifyHeaders',
@@ -775,13 +811,12 @@ function updateWorkerRules() {
       // Header conditions need Chrome 128; without them only frameOptions goes in.
       condition: { ...condition, responseHeaders: [{ header: 'content-security-policy', values: ['*frame-ancestors*'] }] },
     };
-    try {
-      await browser.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules: [frameOptions, csp] });
-    } catch {
-      await browser.declarativeNetRequest
-        .updateSessionRules({ removeRuleIds, addRules: [frameOptions] })
-        .catch((error) => console.error('[Arc Peek] could not install the worker rules', error));
-    }
+    const install = (...addRules: Rule[]) =>
+      browser.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
+    const installed = !import.meta.env.FIREFOX && (await install(frameOptions, csp).then(() => true, () => false));
+    if (installed) return;
+    await install(frameOptions)
+      .catch((error) => console.error('[Arc Peek] could not install the worker rules', error));
   });
 }
 

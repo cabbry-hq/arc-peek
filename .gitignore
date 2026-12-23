@@ -7,3 +7,6 @@ web-ext.config.ts
 dev/e2e/shots
 store/.build
 store/raw
+store/video/raw
+store/video/out
+store/video/.build

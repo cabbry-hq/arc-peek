@@ -29,6 +29,12 @@ dd { margin: 0; font-weight: 500; }
 .timeline li { position: relative; padding: 0 0 14px 22px; }
 .timeline li::before { content: ''; position: absolute; left: -7px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--blue); }
 .timeline b { display: inline-block; min-width: 52px; }
+@media (max-width: 560px) {
+  .top { padding: 14px 24px; }
+  .top .search { display: none; }
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 28px 24px 60px; }
+  h1 { font-size: 36px; }
+}
 </style>
 </head>
 <body>
@@ -39,9 +45,9 @@ dd { margin: 0; font-weight: 500; }
     <h1>Memex</h1>
     <p class="sub">A desk for thinking with linked documents, described in 1945</p>
     <p>The memex was a hypothetical device described by Vannevar Bush in his essay <a href="#">As We May Think</a>, published in July 1945. Bush imagined a desk holding a researcher's books, records and letters on microfilm, with translucent screens on top for reading them.</p>
-    <p>Its central feature was the <a href="#">associative trail</a>: the reader could tie any two items together, and later call up either one with the other beside it. Trails could be named, followed, and passed on to colleagues.</p>
+    <p>Its central feature was the <a href="#">associative trail</a>: the reader could tie any two items together, and later call up either one with the other beside it. Trails could be named, followed, and passed on to colleagues, an idea that came back two decades later as <a href="hypertext.html">hypertext</a>.</p>
     <h2>Influence</h2>
-    <p>Bush's essay shaped the work of Douglas Engelbart and Ted Nelson, who both cited it as the starting point for their ideas about <a href="#">hypertext</a> and on-screen collaboration.</p>
+    <p>Bush's essay shaped the work of Douglas Engelbart and Ted Nelson, who both cited it as the starting point for their ideas about hypertext and on-screen collaboration.</p>
     <ul class="timeline">
       <li><b>1945</b> As We May Think describes the memex</li>
       <li><b>1965</b> Ted Nelson coins the word hypertext</li>

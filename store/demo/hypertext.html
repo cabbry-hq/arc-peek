@@ -29,6 +29,12 @@ dd { margin: 0; font-weight: 500; }
 .timeline li { position: relative; padding: 0 0 14px 22px; }
 .timeline li::before { content: ''; position: absolute; left: -7px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--blue); }
 .timeline b { display: inline-block; min-width: 52px; }
+@media (max-width: 560px) {
+  .top { padding: 14px 24px; }
+  .top .search { display: none; }
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 28px 24px 60px; }
+  h1 { font-size: 36px; }
+}
 </style>
 </head>
 <body>
@@ -39,7 +45,7 @@ dd { margin: 0; font-weight: 500; }
     <h1>Hypertext</h1>
     <p class="sub">Text that links to other text, named in 1965</p>
     <p>Ted Nelson coined the word in a paper for the Association for Computing Machinery in 1965. He meant writing that branches: a reader follows a link to another passage and can always see where it came from.</p>
-    <p>Nelson's own design, <a href="#">Project Xanadu</a>, kept links running both ways and showed the source beside the destination, the same idea Bush had called an <a href="#">associative trail</a>.</p>
+    <p>Nelson's own design, <a href="xanadu.html">Project Xanadu</a>, kept links running both ways and showed the source beside the destination, the same idea Bush had called an <a href="memex.html">associative trail</a>.</p>
     <h2>Two-way links</h2>
     <p>Most links today run one way: the page you are reading is replaced by the page it points to. Nelson argued for links that could be seen from both ends, so a reader never loses their place.</p>
     <ul class="timeline">

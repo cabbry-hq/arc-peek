@@ -215,6 +215,12 @@ export class FloatingTile {
     this.show(this.modal ? 'floating' : 'sheet');
   }
 
+  to(mode: Mode) {
+    if (mode === this.mode) return;
+    if (mode === 'mini') this.toThumbnail();
+    else this.show(mode);
+  }
+
   /** Straight to the thumbnail, from the sheet too (a double-click on a resize border). */
   toThumbnail() {
     if (this.modal) this.show('mini');
