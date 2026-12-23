@@ -86,7 +86,7 @@ const scenarios = {
     await t.press('Open it for me');
     await t.expect('Open the menu', 'sheet');
     await t.press('Skip');
-    await t.expect('Arc Peek gestures', 'none');
+    await t.expect('Try Arc Peek on this page', 'none');
   },
   async 'tab closed'(t) {
     await t.open({});
@@ -173,7 +173,7 @@ async function run(name, scenario) {
         else if (how) await t.page.mouse.click(target.x, target.y);
         else await t.press(title === STEPS.at(-1)[0] ? 'Finish' : 'Next');
       }
-      await t.expect('That’s the tour', 'none');
+      await t.expect('That’s the tour', (await t.compactBar()) ? 'floating strip' : 'floating');
     },
     async on(part, { count = 1, dx } = {}) {
       const box = (await t.settled()).bar[part];

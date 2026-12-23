@@ -34,7 +34,7 @@ try {
     if (how) await press((now) => now.target, how === 'link' ? 800 : 0, how === 2 ? 2 : 1, how === 'drag' ? 60 : 0);
     else await press((now) => now.buttons[title === STEPS.at(-1)[0] ? 'Finish' : 'Next']);
   }
-  await expect(['That’s the tour', 'none']);
+  await expect(['That’s the tour', 'floating']);
 } finally {
   await ff.close();
 }

@@ -241,7 +241,7 @@ export const STEPS: Step[] = [
     },
     card: {
       title: 'Pick up where you left off',
-      detail: 'It’s the same page, as you left it. That’s all you need to know.',
+      detail: 'It’s the same page, as you left it. It stays open after the tour, so play around.',
       target: wholePeek,
       side: 'left',
     },

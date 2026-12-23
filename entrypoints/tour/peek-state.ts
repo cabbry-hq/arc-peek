@@ -37,9 +37,7 @@ function front() {
 export const currentPeek = (): HTMLDialogElement | null => front()?.dialog ?? null;
 export const posePeek = (pose: PeekPose) => front()?.remote.pose(pose);
 export const closePeek = () => void front()?.remote.close();
-export function closePeeks() {
-  for (const { remote } of peeks) void remote.close();
-}
+export const closePeeks = () => Promise.all(peeks.map(({ remote }) => remote.close()));
 
 function read(): PeekState {
   const dialog = currentPeek();

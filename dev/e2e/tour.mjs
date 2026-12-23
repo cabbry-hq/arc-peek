@@ -57,11 +57,31 @@ try {
   await press('Finish');
   await page.waitForTimeout(400);
   const end = await page.evaluate(readTour);
-  check('the end, with no peek left', end.title === 'That’s the tour' && end.peek === 'none', end.title, end.peek);
+  check('the end leaves the floating peek', end.title === 'That’s the tour' && end.peek === 'floating' && !end.card, end.title, end.peek);
+  await page.screenshot({ path: `${SHOTS_DIR}/tour-${scheme ?? 'light'}-end.png` });
+  const bar = end.bar['.actions'];
+  await page.mouse.move(bar.left + 110, bar.y);
+  await page.mouse.down();
+  await page.mouse.move(bar.left + 60, bar.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  const moved = (await page.evaluate(readTour)).bar['.actions'];
+  check('it can still be moved', moved.left < bar.left - 20 && moved.top > bar.top + 20, Math.round(moved.left - bar.left), Math.round(moved.top - bar.top));
+  const link = await page.locator('article a').last().boundingBox();
+  await page.mouse.move(link.x + 10, link.y + link.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(800);
+  await page.mouse.up();
+  await page.waitForTimeout(700);
+  check('and a link opens another', (await page.evaluate(readTour)).peek === 'sheet');
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForTimeout(400);
   const { compactBar, width } = await settings();
   check('the title bar setting is as it was, the size as dragged', compactBar === false && width < 88, compactBar, width);
-  await page.screenshot({ path: `${SHOTS_DIR}/tour-${scheme ?? 'light'}-end.png`, fullPage: true });
-  await page.getByText('Take it again').click();
+  await page.screenshot({ path: `${SHOTS_DIR}/tour-${scheme ?? 'light'}-end-page.png`, fullPage: true });
+  await page.getByText('Take the tour again').click();
+  await page.waitForTimeout(400);
+  check('taking it again starts with no peek', (await page.evaluate(readTour)).peek === 'none');
   // Stuck? The button does it. And Back undoes it.
   for (const [n, [title, peek, how]] of STEPS.entries()) {
     await page.waitForTimeout(700);
@@ -85,10 +105,11 @@ try {
   }
   await press('Finish');
   await page.waitForTimeout(300);
-  await page.getByText('Take it again').click();
+  await page.getByText('Take the tour again').click();
   await page.waitForTimeout(300);
   await press('Skip');
-  check('skipping shows the gestures', (await page.locator('h1').textContent()) === 'Arc Peek gestures');
+  check('skipping shows the gestures', await page.getByText('Start the tour').isVisible() && await page.getByText('Double-click a border').isVisible());
+  await page.waitForTimeout(500);
   check('no header rules left', (await sw.evaluate(() => chrome.declarativeNetRequest.getSessionRules())).length === 0);
 } finally {
   await ctx.close();

@@ -25,10 +25,29 @@ export default function Tour() {
         <img src="/icon/48.png" alt="" className="size-6" />
         Arc Peek
       </header>
+      <h1 className="pt-16 text-[32px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance">
+        {view === 'done' ? 'That’s the tour'
+          : new URLSearchParams(location.search).has('updated') ? 'Arc Peek was updated. Try it here' : 'Try Arc Peek on this page'}
+      </h1>
+      <article className="flex flex-col gap-5 pt-8 text-[17px] leading-[1.75] text-pretty text-foreground/85">
+        <p>
+          The northern lights start with the{' '}
+          <PracticeLink href="https://en.wikipedia.org/wiki/Solar_wind">solar wind</PracticeLink>, a stream of
+          charged particles from the Sun. Earth’s{' '}
+          <PracticeLink href="https://en.wikipedia.org/wiki/Magnetosphere">magnetic field</PracticeLink> steers some of them
+          toward the poles, where they hit the upper atmosphere and make it glow.
+        </p>
+        <p>
+          The most common colour, green, comes from{' '}
+          <PracticeLink href="https://en.wikipedia.org/wiki/Oxygen">oxygen</PracticeLink> roughly 100 km up. The same lights
+          appear around the South Pole, where they are called the{' '}
+          <PracticeLink href="https://en.wikipedia.org/wiki/Aurora">aurora australis</PracticeLink>.
+        </p>
+      </article>
       {view === 'steps' ? (
-        <Steps settings={settings} onDone={() => setView('done')} onSkip={() => setView('skipped')} />
+        <Steps settings={settings} onDone={() => setView('done')} onSkip={() => { void closePeeks(); setView('skipped'); }} />
       ) : (
-        <Summary settings={settings} title={view === 'done' ? 'That’s the tour' : 'Arc Peek gestures'} onRestart={() => setView('steps')} />
+        <AfterTour settings={settings} done={view === 'done'} onRestart={() => void closePeeks().then(() => setView('steps'))} />
       )}
     </main>
   );
@@ -50,7 +69,6 @@ function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () =>
   const last = index === STEPS.length - 1;
   const task = open && !done ? step?.task : undefined;
   useBarAsItWas(settings);
-  useEffect(() => closePeeks, []);
 
   // Also after the user opened it again. A task just done is left as the user
   // made it; posing it again only keeps the menu open beside the card.
@@ -97,37 +115,17 @@ function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () =>
   const card = (open && (task?.item && peek.menu ? { ...task, ...menuCard(task.item) } : task ?? step?.card)) || openCard(settings, index >= 0);
 
   return (
-    <>
-      <h1 className="pt-16 text-[32px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance">
-        {new URLSearchParams(location.search).has('updated') ? 'Arc Peek was updated. Try it here' : 'Try Arc Peek on this page'}
-      </h1>
-      <article className="flex flex-col gap-5 pt-8 text-[17px] leading-[1.75] text-pretty text-foreground/85">
-        <p>
-          The northern lights start with the{' '}
-          <PracticeLink href="https://en.wikipedia.org/wiki/Solar_wind">solar wind</PracticeLink>, a stream of
-          charged particles from the Sun. Earth’s{' '}
-          <PracticeLink href="https://en.wikipedia.org/wiki/Magnetosphere">magnetic field</PracticeLink> steers some of them
-          toward the poles, where they hit the upper atmosphere and make it glow.
-        </p>
-        <p>
-          The most common colour, green, comes from{' '}
-          <PracticeLink href="https://en.wikipedia.org/wiki/Oxygen">oxygen</PracticeLink> roughly 100 km up. The same lights
-          appear around the South Pole, where they are called the{' '}
-          <PracticeLink href="https://en.wikipedia.org/wiki/Aurora">aurora australis</PracticeLink>.
-        </p>
-      </article>
-      <Spotlight
-        card={card}
-        detail={typeof card.detail === 'string' ? card.detail : card.detail(settings)}
-        task={!open || !!task}
-        peek={peek}
-        count={`${index + 2} of ${STEPS.length + 1}`}
-        next={!open ? 'Open it for me' : task && task.done !== 'dragged' ? 'Show me' : last ? 'Finish' : 'Next'}
-        onNext={next}
-        onBack={open && index > 0 ? () => setAt({ index: index - (step?.back ?? 1), done: false }) : undefined}
-        onSkip={last && !task ? undefined : onSkip}
-      />
-    </>
+    <Spotlight
+      card={card}
+      detail={typeof card.detail === 'string' ? card.detail : card.detail(settings)}
+      task={!open || !!task}
+      peek={peek}
+      count={`${index + 2} of ${STEPS.length + 1}`}
+      next={!open ? 'Open it for me' : task && task.done !== 'dragged' ? 'Show me' : last ? 'Finish' : 'Next'}
+      onNext={next}
+      onBack={open && index > 0 ? () => setAt({ index: index - (step?.back ?? 1), done: false }) : undefined}
+      onSkip={last && !task ? undefined : onSkip}
+    />
   );
 }
 
@@ -162,7 +160,8 @@ function PracticeLink({ href, children }: { href: string; children: ReactNode })
   );
 }
 
-function Summary({ settings, title, onRestart }: { settings: Settings; title: string; onRestart: () => void }) {
+/** Under the practice text, which stays, as does the peek the tour ended with: theirs to play with. */
+function AfterTour({ settings, done, onRestart }: { settings: Settings; done: boolean; onRestart: () => void }) {
   const [shortcut, setShortcut] = useState('');
   useEffect(() => {
     void browser.commands.getAll().then((all) => setShortcut(all.find((c) => c.name === 'peek-hovered-link')?.shortcut ?? ''));
@@ -200,10 +199,13 @@ function Summary({ settings, title, onRestart }: { settings: Settings; title: st
   ];
 
   return (
-    <div className="step pt-16">
-      <h1 className="text-[32px] leading-[1.15] font-semibold tracking-[-0.03em]">{title}</h1>
-      <p className="pt-3 text-[15px] leading-[1.6] text-muted-foreground">Up to four peeks can float on a page.</p>
-      <div className="flex flex-col gap-9 pt-10">
+    <div className="step pt-10">
+      <p className="text-[15px] leading-[1.6] text-muted-foreground">The links above still open peeks, so try anything you like.</p>
+      <div className="flex gap-2 pt-4">
+        <Button variant="outline" onClick={() => void browser.runtime.openOptionsPage()}>Open settings</Button>
+        <Button variant="ghost" onClick={onRestart}>{done ? 'Take the tour again' : 'Start the tour'}</Button>
+      </div>
+      <div className="flex flex-col gap-9 pt-12">
         {groups.map((group) => (
           <section key={group.title}>
             <h2 className="pb-1.5 text-[15px] font-semibold tracking-[-0.01em]">{group.title}</h2>
@@ -217,12 +219,6 @@ function Summary({ settings, title, onRestart }: { settings: Settings; title: st
             </dl>
           </section>
         ))}
-      </div>
-      <div className="flex gap-2 pt-10">
-        <Button onClick={() => void browser.runtime.openOptionsPage()}>Open settings</Button>
-        <Button variant="outline" onClick={onRestart}>
-          {title === 'Arc Peek gestures' ? 'Start the tour' : 'Take it again'}
-        </Button>
       </div>
     </div>
   );
