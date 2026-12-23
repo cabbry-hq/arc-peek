@@ -67,7 +67,9 @@ function Steps({ settings, onDone }: { settings: Settings; onDone: () => void })
 
   return (
     <>
-      <h1 className="pt-16 text-[32px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance">Try Arc Peek on this page</h1>
+      <h1 className="pt-16 text-[32px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance">
+        {new URLSearchParams(location.search).has('updated') ? 'Arc Peek was updated. Try it here' : 'Try Arc Peek on this page'}
+      </h1>
       <article className="flex flex-col gap-5 pt-8 text-[17px] leading-[1.75] text-pretty text-foreground/85">
         <p>
           The northern lights start with the{' '}

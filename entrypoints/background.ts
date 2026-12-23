@@ -155,6 +155,34 @@ type PeekFrame = { id: string; url: string };
 /** `temporary`: Firefox, for an add-on loaded from about:debugging. */
 type InstalledDetails = Browser.runtime.InstalledDetails & { temporary?: boolean };
 
+/**
+ * The tour's edition, not the extension's version. Everyone sees each edition
+ * once, on install or with the update that brings it. Raise it only when a
+ * release has something the tour should show people who already took it: every
+ * user then gets a tab. Leave it alone and updates open nothing.
+ */
+const TOUR_EDITION = 1;
+/** The last edition this browser opened. Missing before the tour existed (up to 1.5.2). */
+const TOUR_SHOWN_KEY = 'local:tour-shown';
+/** One at a time: onInstalled and onStartup can fire together. */
+let tourCheck: Promise<unknown> = Promise.resolve();
+
+function showTourOnce(reason: 'install' | 'update') {
+  // Not a dev copy: it is installed again and again.
+  if (import.meta.env.COMMAND === 'serve') return;
+  tourCheck = tourCheck.then(async () => {
+    if (((await storage.getItem<number>(TOUR_SHOWN_KEY)) ?? 0) >= TOUR_EDITION) return;
+    const updated = reason === 'update';
+    // An update arrives while someone is busy with something else: its tab waits in the background.
+    await browser.tabs.create({
+      url: browser.runtime.getURL(updated ? '/tour.html?updated' : '/tour.html'),
+      active: !updated,
+    });
+    await storage.setItem(TOUR_SHOWN_KEY, TOUR_EDITION);
+  }).catch((error) => console.warn('[Arc Peek] could not open the tour', error));
+  return tourCheck;
+}
+
 export default defineBackground(() => {
   // No popup: the toolbar icon opens the settings page in a tab (or focuses it).
   browser.action.onClicked.addListener(() => {
@@ -179,11 +207,10 @@ export default defineBackground(() => {
       title: 'Peek link',
       contexts: ['link', 'image'],
     });
-    // New users only: an update never opens a tab. Nor does a dev copy.
-    if (reason === 'install' && !temporary && import.meta.env.COMMAND !== 'serve') {
-      await browser.tabs.create({ url: browser.runtime.getURL('/tour.html') });
-    }
+    if (!temporary && (reason === 'install' || reason === 'update')) await showTourOnce(reason);
   });
+  // An update can go in while no window is open; the tour then waits for the next start.
+  browser.runtime.onStartup.addListener(() => void showTourOnce('update'));
 
   browser.runtime.onMessage.addListener((message: ToBackground, sender, sendResponse) => {
     handleMessage(message, sender).then(sendResponse, (error) => {
