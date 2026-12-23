@@ -89,6 +89,8 @@ export class PeekMenu {
   private clickTimer?: ReturnType<typeof setTimeout>;
   /** A press outside the open menu closes it; its click must not act as well. */
   private swallowClick = false;
+  /** Shown from code (present), beside something that talks about it: a press or focus elsewhere leaves it open. */
+  private pinned = false;
   private press: { x: number; y: number } | null = null;
   private dragged = false;
   private copiedTimer?: number;
@@ -161,6 +163,7 @@ export class PeekMenu {
     // this document) or anywhere else closes the menu.
     this.menu.addEventListener('focusout', () => {
       setTimeout(() => {
+        if (this.pinned) return;
         const active = this.root.activeElement;
         if (this.isOpen && active && !this.menu.contains(active) && active !== this.trigger) this.close(false);
         else if (this.isOpen && !active && document.hasFocus()) this.close(false);
@@ -171,7 +174,7 @@ export class PeekMenu {
     // a closed shadow root hides its insides from composedPath().
     this.root.addEventListener('pointerdown', (e) => {
       this.swallowClick = false;
-      if (!this.isOpen || !e.isTrusted) return;
+      if (!this.isOpen || this.pinned || !e.isTrusted) return;
       const path = e.composedPath();
       if (path.includes(this.menu) || (this.trigger && path.includes(this.trigger))) return;
       this.close(false);
@@ -180,7 +183,7 @@ export class PeekMenu {
       this.swallowClick = true;
     }, { capture: true, signal });
     window.addEventListener('pointerdown', (e) => {
-      if (this.isOpen && e.isTrusted && !e.composedPath().includes(this.root.host)) this.close(false);
+      if (this.isOpen && !this.pinned && e.isTrusted && !e.composedPath().includes(this.root.host)) this.close(false);
     }, { capture: true, signal });
     this.root.addEventListener('click', (e) => {
       if (!this.swallowClick) return;
@@ -202,6 +205,12 @@ export class PeekMenu {
   /** The compact strip, which stands in for the tile's grip; null with the full bar. */
   get strip(): HTMLElement | null {
     return this.compact ? this.dots : null;
+  }
+
+  /** Opens the menu from code. */
+  present() {
+    if (!this.isOpen) this.open(this.compact ? this.dots : this.more, null);
+    this.pinned = true;
   }
 
   /** Escape: closes the menu if it is open, and says whether it was. */
@@ -274,6 +283,7 @@ export class PeekMenu {
     const trigger = this.trigger;
     this.menu.hidden = true;
     this.trigger = null;
+    this.pinned = false;
     trigger?.setAttribute('aria-expanded', 'false');
     if (restoreFocus) trigger?.focus({ preventScroll: true });
     return true;

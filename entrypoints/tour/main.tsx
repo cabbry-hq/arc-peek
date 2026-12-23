@@ -5,7 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { runPeeks } from '../content/run';
-import { peekShown } from './peek-state';
+import { peekReady, peekShown } from './peek-state';
 import Tour from './Tour';
 
 // Follow the system theme, live.
@@ -15,9 +15,9 @@ applyTheme();
 dark.addEventListener('change', applyTheme);
 
 // Browsers run no content scripts on an extension's own pages, so this page
-// runs the peek code itself: what the user practises on is the real thing.
+// runs the peek code itself: what the tour shows is the real thing.
 // Offline the gestures still work, on a peek that says its page can't show.
-void runPeeks(new ContentScriptContext('tour'), { css: peekCss, onShown: peekShown, keepBlocked: true });
+void runPeeks(new ContentScriptContext('tour'), { css: peekCss, onShown: peekShown, onReady: peekReady, keepBlocked: true });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

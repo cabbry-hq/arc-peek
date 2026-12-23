@@ -1,8 +1,9 @@
-// The tour in Firefox: the same gestures as tour.mjs, made where the tour points.
+// The tour in Firefox: a hold opens the peek, then Next walks to the end.
 // Peeks the tour's own Wikipedia link, so it needs the network.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { check } from './launch.mjs';
 import { launchFirefox } from './gecko.mjs';
+import { readTour, STEPS } from './tour-page.mjs';
 
 const ff = await launchFirefox(process.argv[2] ?? '.output/firefox-mv3');
 try {
@@ -10,38 +11,34 @@ try {
   check('a temporary add-on opens no tour', (await ff.tree()).length === 1);
   await ff.openExtensionPage('/tour.html');
   await ff.classic('POST', '/window/rect', { width: 1440, height: 1000 });
-  const title = () => ff.run(async () => document.querySelector('.spotlight [role=status] p')?.textContent ?? document.querySelector('h1').textContent);
-  const target = () => ff.run(async () => {
-    const r = document.querySelector('.target').getBoundingClientRect();
-    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
-  });
-  const act = async (...presses) => {
-    await sleep(1000);
-    const { x, y } = await target();
-    const actions = [{ type: 'pointerMove', duration: 0, x, y }];
-    for (const ms of presses) actions.push({ type: 'pointerDown', button: 0 }, { type: 'pause', duration: ms }, { type: 'pointerUp', button: 0 });
+  const state = () => ff.run(readTour);
+  const press = async (at, ms = 0) => {
+    await sleep(900);
+    const { x, y } = at(await state());
+    const actions = [
+      { type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y) },
+      { type: 'pointerDown', button: 0 }, { type: 'pause', duration: ms }, { type: 'pointerUp', button: 0 },
+    ];
     await ff.classic('POST', '/actions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions }] });
   };
-  const expect = async (label, text) => {
+  const expect = async ([title, peek]) => {
     let now;
-    for (let i = 0; i < 40 && (now = await title()) !== text; i++) await sleep(100);
-    check(label, now === text, now);
+    for (let i = 0; i < 40; i++) {
+      now = await state();
+      if (now.title === title && now.peek === peek) break;
+      await sleep(100);
+    }
+    check(title, now.title === title && now.peek === peek, now.title, now.peek);
   };
-  await expect('starts on the hold', 'Press and hold the link');
-  await act(800);
-  await expect('the peek opened', 'Double-click the title bar');
-  await act(0, 0);
-  await expect('the bar is a strip', 'Click the strip');
-  await act(0);
-  await expect('its menu opened', 'Choose “Show title bar”');
-  await act(0);
-  await expect('the bar is back', 'Double-click the border');
-  await act(0, 0);
-  await expect('a thumbnail', 'Click the thumbnail');
-  await act(0);
-  await expect('floating', 'Close the peek');
-  await act(0);
-  await expect('the end', 'That’s the tour');
+  await expect(STEPS[0]);
+  await press((now) => now.target, 800);
+  await expect(STEPS[1]);
+  for (const step of STEPS.slice(2)) {
+    await press((now) => now.buttons.Next);
+    await expect(step);
+  }
+  await press((now) => now.bar['.actions [data-action="close"]']);
+  await expect(['That’s the tour', 'none']);
 } finally {
   await ff.close();
 }

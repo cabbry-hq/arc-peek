@@ -1,7 +1,7 @@
 @import "../options/style.css";
 @source ".";
 
-/* Covers the viewport in the top layer, above an open peek, and lets every click through. */
+/* Covers the viewport in the top layer, above an open peek. Only the card takes clicks. */
 .spotlight {
   position: fixed;
   inset: 0;
@@ -35,22 +35,19 @@
   fill: rgb(0 0 0 / 0.62);
 }
 
-/* Where to act. Drawn over the peek, which sits in a closed shadow root of its own. */
+/* What the card talks about. Drawn over the peek, which sits in a closed shadow root of its own. */
 .target {
   position: fixed;
   border-radius: 10px;
   outline: 2px solid var(--ring);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
-  animation: target-pulse 1.1s cubic-bezier(0.77, 0, 0.175, 1) infinite alternate;
-}
-@keyframes target-pulse {
-  to { box-shadow: 0 0 0 8px color-mix(in oklab, var(--ring) 12%, transparent); }
 }
 
 .card {
   position: absolute;
   left: 0;
   top: 0;
+  pointer-events: auto;
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.3);
 }
 .arrow {
@@ -59,6 +56,7 @@
   height: 12px;
   border-width: 1px 0 0 1px;
 }
+.card[data-side="over"] .arrow { display: none; }
 .card[data-side="bottom"] .arrow { top: -7px; left: calc(var(--along) - 6px); transform: rotate(45deg); }
 .card[data-side="top"] .arrow { bottom: -7px; left: calc(var(--along) - 6px); transform: rotate(225deg); }
 .card[data-side="right"] .arrow { left: -7px; top: calc(var(--along) - 6px); transform: rotate(-45deg); }
@@ -73,7 +71,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .target { animation: none; }
   .step { animation-name: step-fade; }
 }
 @keyframes step-fade {

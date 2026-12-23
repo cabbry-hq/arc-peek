@@ -1,145 +1,145 @@
 import type { Settings } from '@/utils/settings';
+import type { PeekPose } from '../content/run';
 import { currentPeek, type PeekState, type Rect } from './peek-state';
 
-export type StepId = 'open' | 'thin' | 'menu' | 'full' | 'thumbnail' | 'restore' | 'close';
 export type Side = 'bottom' | 'top' | 'right' | 'left';
 
-export interface Step {
+/** What the card says, and where it points. */
+export interface Card {
   title: string;
   detail: string;
-  /** Where on screen to do it: ringed, and what the card points at. */
+  /** What stays lit, with the card beside it. */
   target: () => Rect | undefined;
-  /** What stays lit, where that is more than the target. */
-  lit?: () => Rect | undefined;
   /** Where the card goes, if there is room. */
   side: Side;
 }
 
-/** Starting from a compact bar, the two title bar steps swap, so the bar ends as the user had it. */
-export const stepOrder = (compact: boolean): StepId[] =>
-  ['open', ...(compact ? (['menu', 'full', 'thin'] as const) : (['thin', 'menu', 'full'] as const)), 'thumbnail', 'restore', 'close'];
-
-/** The user has done it. */
-export const DONE: Record<StepId, (peek: PeekState) => boolean> = {
-  open: (peek) => peek.mode !== 'none',
-  thin: (peek) => peek.mode !== 'none' && peek.compact,
-  menu: (peek) => peek.compact && peek.menu,
-  full: (peek) => peek.mode !== 'none' && !peek.compact,
-  thumbnail: (peek) => peek.mode === 'mini',
-  restore: (peek) => peek.mode === 'floating',
-  close: (peek) => peek.mode === 'none',
-};
-
-/** The step to show for `id`: the user may have closed the peek, or changed it early, so what's missing comes first. */
-export function stepNow(id: StepId, peek: PeekState): StepId {
-  if (peek.mode === 'none') return id === 'close' ? id : 'open';
-  if (id === 'restore' && peek.mode !== 'mini') return 'thumbnail';
-  if (id !== 'restore' && peek.mode === 'mini') return 'restore';
-  if (id === 'menu' && !peek.compact) return 'thin';
-  return id;
+/** A stop on the tour. Next puts the peek in its pose. */
+export interface Step extends Card {
+  pose: PeekPose;
 }
+
+const inPeek = (selector: string): Rect | undefined => {
+  const rect = currentPeek()?.querySelector(selector)?.getBoundingClientRect();
+  return rect && rect.width > 0 ? rect : undefined;
+};
 
 export function grow({ left, top, width, height }: Rect, by: number): Rect {
   return { left: left - by, top: top - by, width: width + by * 2, height: height + by * 2 };
 }
 
-const inPeek = (selector: string) => {
-  const rect = currentPeek()?.querySelector(selector)?.getBoundingClientRect();
-  return rect && rect.width > 0 ? rect : undefined;
+const around = (by: number, ...selectors: string[]) => () => {
+  const rects = selectors.map(inPeek).filter((rect) => rect != null);
+  if (rects.length === 0) return undefined;
+  const left = Math.min(...rects.map((rect) => rect.left));
+  const top = Math.min(...rects.map((rect) => rect.top));
+  const right = Math.max(...rects.map((rect) => rect.left + rect.width));
+  const bottom = Math.max(...rects.map((rect) => rect.top + rect.height));
+  return grow({ left, top, width: right - left, height: bottom - top }, by);
 };
-const around = (selector: string, by: number) => {
-  const rect = inPeek(selector);
-  return rect && grow(rect, by);
+const either = (...targets: Step['target'][]) => () => {
+  for (const target of targets) {
+    const rect = target();
+    if (rect) return rect;
+  }
+  return undefined;
 };
 
-/** The title bar's widest empty stretch: a double-click on a button or the address is theirs. */
-function emptyBar(): Rect | undefined {
-  const [bar, forward, address, float, reload, more] =
-    ['.actions', '[data-action="forward"]', '.address', '[data-action="minimize"]', '.reload', '.more'].map(inPeek);
-  if (!bar) return undefined;
-  const gap = (from?: DOMRect, to?: DOMRect) =>
-    from && to ? { left: from.right + 4, top: bar.top + 3, width: to.left - from.right - 8, height: bar.height - 6 } : undefined;
-  // A narrow peek has no address, only one stretch in the middle.
-  const gaps = address ? [gap(forward, address), gap(address, float)] : [gap(reload, more)];
-  return gaps.filter((rect) => rect != null && rect.width > 16).sort((a, b) => b!.width - a!.width)[0];
-}
+/** The page with its bezel, and the title bar on top. */
+const wholePeek = () => {
+  const page = around(5, '.stage')();
+  const top = inPeek('.actions')?.top;
+  return page && top !== undefined ? { ...page, top, height: page.top + page.height - top } : page;
+};
+const titleBar = around(0, '.actions');
 
-/** The strip's dots, with room around them: a click anywhere on the strip will do. */
-function stripDots(): Rect | undefined {
-  const strip = inPeek('.dots');
-  if (!strip) return undefined;
-  const width = Math.min(strip.width, 120);
-  return grow({ left: strip.left + (strip.width - width) / 2, top: strip.top, width, height: strip.height }, 2);
-}
-
-const MENU = '.menu:not([hidden])';
-
-const STEPS: Record<Exclude<StepId, 'open'>, Step> = {
-  thin: {
-    title: 'Double-click the title bar',
-    detail: 'On an empty part. It shrinks to a thin strip.',
-    target: emptyBar,
-    side: 'bottom',
-  },
-  menu: {
-    title: 'Click the strip',
-    detail: 'Just once. It opens a menu with everything from the title bar.',
-    target: stripDots,
-    side: 'bottom',
-  },
-  full: {
-    title: 'Double-click the strip',
-    detail: 'The full title bar comes back.',
-    target: () => around('.dots', 2),
-    side: 'bottom',
-  },
-  thumbnail: {
-    title: 'Double-click the border',
-    detail: 'Any side works. The peek shrinks to a thumbnail.',
-    target: () => around('.handle-left', 2),
+/** After the peek is open: the whole of it first, then what it can do. */
+export const STEPS: Step[] = [
+  {
+    title: 'This is a peek',
+    detail: 'The real page, open over the one you were reading. Scroll it and follow its links. Your page stays where it was.',
+    pose: { mode: 'sheet', menu: false },
+    target: wholePeek,
     side: 'right',
   },
-  restore: {
-    title: 'Click the thumbnail',
-    detail: 'The peek floats, and you can use the page behind it.',
-    target: () => around('.stage', 6),
+  {
+    title: 'Browse in it like in a tab',
+    detail: 'Go back and forward, reload, or click the address to select it.',
+    pose: { mode: 'sheet', compact: false, menu: false },
+    target: around(3, '[data-action="back"]', '[data-action="forward"]', '.address'),
+    side: 'bottom',
+  },
+  {
+    title: 'Take the page with you',
+    detail: 'The menu copies the link or opens the page in a tab of its own. Arc Peek’s settings are here too.',
+    pose: { mode: 'sheet', compact: false, menu: true },
+    target: either(around(0, '.menu:not([hidden])'), around(3, '.more')),
     side: 'right',
   },
-  close: {
-    title: 'Close the peek',
-    detail: 'Click the X, or press Esc.',
-    target: () => around('[data-action="close"]:not(.menu-item)', 2) ?? stripDots(),
+  {
+    title: 'Make it the size you like',
+    detail: 'Drag a side, the bottom or a corner. Your next peeks open at that size.',
+    pose: { mode: 'sheet', compact: false, menu: false },
+    target: around(2, '.handle-right'),
+    side: 'left',
+  },
+  {
+    title: 'Give the page more room',
+    detail: 'Double-click the title bar to fold it into this strip, and again to bring it back. One click on the strip opens the menu.',
+    pose: { mode: 'sheet', compact: true, menu: false },
+    target: titleBar,
     side: 'bottom',
   },
-};
+  {
+    title: 'Keep it open while you read',
+    detail: '“Float in a corner”, in the title bar and the menu, makes the peek a small window. Drag it anywhere and use the page behind it.',
+    pose: { mode: 'floating', compact: false, menu: false },
+    target: wholePeek,
+    side: 'left',
+  },
+  {
+    title: 'Set it aside for later',
+    detail: 'Double-click a border and the peek shrinks into a corner. Click the thumbnail to get it back.',
+    pose: { mode: 'mini', menu: false },
+    target: around(6, '.stage'),
+    side: 'bottom',
+  },
+  {
+    title: 'Open a few at once',
+    detail: 'With one floating, you can peek the next link. Up to four stay open on a page.',
+    pose: { mode: 'mini', menu: false },
+    // Someone did: the new peek covers the link.
+    target: () => (currentPeek()?.dataset.tile ? linkRect(1) : wholePeek()),
+    side: 'bottom',
+  },
+  {
+    title: 'Close it and carry on',
+    detail: 'Click the X or press Esc. You’re back where you were, with no extra tabs.',
+    pose: { mode: 'floating', compact: false, menu: false },
+    target: either(around(2, '.actions [data-action="close"]'), wholePeek),
+    side: 'bottom',
+  },
+];
 
-export function stepFor(id: Exclude<StepId, 'open'>, peek: PeekState): Step {
-  if (peek.compact && peek.menu && (id === 'full' || id === 'close')) {
-    const inMenu = { lit: () => inPeek(MENU), side: 'right' } as const;
-    return id === 'full'
-      ? { ...inMenu, title: 'Choose “Show title bar”', detail: 'A double-click on the strip does the same.', target: () => inPeek(`${MENU} [data-item="compact"]`) }
-      : { ...inMenu, title: 'Choose “Close peek”', detail: 'Esc closes the menu first, then the peek.', target: () => inPeek(`${MENU} [data-item="close"]`) };
-  }
-  if (id === 'close' && peek.compact) return { ...STEPS.close, detail: 'Press Esc, or click the strip and choose “Close peek”.' };
-  return STEPS[id];
+/** What the peek must show to be in `pose`. */
+export const inPose = (peek: PeekState, pose: PeekPose) =>
+  peek.mode !== 'none' && (['mode', 'compact', 'menu'] as const).every((key) => pose[key] === undefined || pose[key] === peek[key]);
+
+/** A link in the tour's text. */
+export const practiceLink = (index = 0) => document.querySelectorAll<HTMLAnchorElement>('article a')[index];
+function linkRect(index: number) {
+  const rect = practiceLink(index)?.getBoundingClientRect();
+  return rect && grow(rect, 5);
 }
 
-/** The first step follows the user's own settings: any of the triggers may be off. */
-export function openStep(settings: Settings, again: boolean, link: () => Element | null): Step {
-  const why = again ? 'The peek closed. Open it once more to carry on.' : null;
-  const at = {
-    side: 'bottom',
-    target: () => {
-      const rect = link()?.getBoundingClientRect();
-      return rect && grow(rect, 5);
-    },
-  } as const;
-  if (settings.holdToPeek) {
-    return { ...at, title: 'Press and hold the link', detail: why ?? 'Keep the mouse button down until the page opens.' };
-  }
-  if (settings.modifierClick) {
-    const key = settings.clickModifier === 'alt' ? 'Alt' : 'Shift';
-    return { ...at, title: `${key}+click the link`, detail: why ?? 'The page opens over this one.' };
-  }
-  return { ...at, title: 'Right-click the link', detail: why ?? 'Then choose “Peek link”.' };
+/** With no peek open. Follows the user's own settings: any of the triggers may be off. */
+export function openCard(settings: Settings, again: boolean): Card {
+  const at = { side: 'bottom', target: () => linkRect(0) } as const;
+  const key = settings.clickModifier === 'alt' ? 'Alt' : 'Shift';
+  const how = settings.holdToPeek ? 'Press this link and hold'
+    : settings.modifierClick ? `${key}+click this link`
+      : 'Right-click this link and choose “Peek link”';
+  if (again) return { ...at, title: 'The peek is closed', detail: `${how} to open it again and carry on.` };
+  const until = settings.holdToPeek ? `${how} until the ring fills.` : `${how}.`;
+  return { ...at, title: 'Look inside a link', detail: `You don’t have to leave the page. ${settings.holdToPeek && settings.holdStyle !== 'ring' ? `${how} until it opens.` : until}` };
 }

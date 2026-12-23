@@ -18,9 +18,25 @@ export interface PeekHooks {
    * A peek is on top, in `dialog`: it just opened, or came in front of the
    * others. Its attributes say how it shows (data-tile, data-compact).
    */
-  onShown?: (dialog: HTMLDialogElement) => void;
+  onShown?: (dialog: HTMLDialogElement, peek: PeekRemote) => void;
+  /** Hands over a way to open a peek without a gesture. */
+  onReady?: (open: (url: string, from: DOMRect | null) => void) => void;
   /** A page that can't load leaves its peek open with a message, whatever the user's setting. */
   keepBlocked?: boolean;
+}
+
+/** How a peek shows. What is left out stays as it is. */
+export interface PeekPose {
+  mode?: 'sheet' | 'floating' | 'mini';
+  compact?: boolean;
+  menu?: boolean;
+}
+
+/** Works a peek from code: its own controls only take the user's clicks. */
+export interface PeekRemote {
+  /** Shows the peek this way, with its usual motion. Saves no setting. */
+  pose(pose: PeekPose): void;
+  close(): Promise<void>;
 }
 
 /** Everything Arc Peek does in one frame: the triggers, and in the top frame the peeks. */
@@ -41,6 +57,7 @@ export async function runPeeks(ctx: ContentScriptContext, hooks: PeekHooks = {})
   const ready = getSettings().then((value) => (settings = value));
 
   const peeks = isTop ? createPeekStack(ctx, () => settings, hooks) : null;
+  if (peeks) hooks.onReady?.((url, from) => void peeks.open(url, from));
   if (peeks && /^https?:$/.test(location.protocol)) {
     const restore = async () => {
       const [tiles] = await Promise.all([

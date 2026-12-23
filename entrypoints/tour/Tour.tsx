@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { getSettings, updateSettings, watchSettings, type Settings } from '@/utils/settings';
-import { usePeekState } from './peek-state';
-import { Spotlight } from './Spotlight';
-import { DONE, openStep, stepFor, stepNow, stepOrder } from './steps';
+import { closePeeks, openPeek, posePeek, usePeekState } from './peek-state';
+import { focusNext, Spotlight } from './Spotlight';
+import { inPose, openCard, practiceLink, STEPS } from './steps';
 
 type View = 'steps' | 'done' | 'skipped';
 
@@ -35,21 +35,41 @@ export default function Tour() {
 
 function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () => void; onSkip: () => void }) {
   const peek = usePeekState();
-  const link = useRef<HTMLAnchorElement>(null);
-  // Fixed when the tour starts: the steps themselves change the setting.
-  const [order] = useState(() => stepOrder(settings.compactBar));
-  const [index, setIndex] = useState(0);
-  const id = order[index]!;
+  /** The step in STEPS; -1 before the first peek is open. */
+  const [index, setIndex] = useState(-1);
+  /** The peek has been in this step's pose: from then on, a change is the user's own doing. */
+  const posed = useRef(false);
+  const open = peek.mode !== 'none';
+  const step = STEPS[index];
+  const last = index === STEPS.length - 1;
   useBarAsItWas(settings);
+  useEffect(() => closePeeks, []);
 
+  // Each step shows the peek its own way, also after the user opened it again.
   useEffect(() => {
-    if (!DONE[id](peek)) return;
-    if (index === order.length - 1) onDone();
-    else setIndex(index + 1);
-  }, [peek, id, index, order, onDone]);
+    if (!open || !step) return;
+    posed.current = false;
+    posePeek(step.pose);
+    focusNext();
+  }, [open, step]);
 
-  const showing = stepNow(id, peek);
-  const step = showing === 'open' ? openStep(settings, index > 0, () => link.current) : stepFor(showing, peek);
+  // Whoever tries things by hand is followed: opening the peek, closing it at
+  // the end, or doing what the next step is about.
+  useEffect(() => {
+    if (!step) {
+      if (open) setIndex(0);
+    } else if (inPose(peek, step.pose)) {
+      posed.current = true;
+    } else if (posed.current) {
+      if (last && !open) onDone();
+      else if (!last && inPose(peek, STEPS[index + 1]!.pose)) setIndex(index + 1);
+    }
+  }, [peek, open, step, index, last, onDone]);
+
+  const link = () => practiceLink()!;
+  const next = !open ? () => openPeek(link().href, link().getBoundingClientRect())
+    : last ? onDone
+      : () => setIndex(index + 1);
 
   return (
     <>
@@ -59,7 +79,7 @@ function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () =>
       <article className="flex flex-col gap-5 pt-8 text-[17px] leading-[1.75] text-pretty text-foreground/85">
         <p>
           The northern lights start with the{' '}
-          <PracticeLink ref={link} href="https://en.wikipedia.org/wiki/Solar_wind">solar wind</PracticeLink>, a stream of
+          <PracticeLink href="https://en.wikipedia.org/wiki/Solar_wind">solar wind</PracticeLink>, a stream of
           charged particles from the Sun. Earth’s{' '}
           <PracticeLink href="https://en.wikipedia.org/wiki/Magnetosphere">magnetic field</PracticeLink> steers some of them
           toward the poles, where they hit the upper atmosphere and make it glow.
@@ -71,12 +91,20 @@ function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () =>
           <PracticeLink href="https://en.wikipedia.org/wiki/Aurora">aurora australis</PracticeLink>.
         </p>
       </article>
-      <Spotlight step={step} peek={peek} index={index} total={order.length} onSkip={onSkip} />
+      <Spotlight
+        card={open && step ? step : openCard(settings, index >= 0)}
+        peek={peek}
+        count={`${index + 2} of ${STEPS.length + 1}`}
+        next={!open ? 'Open it for me' : last ? 'Finish' : 'Next'}
+        onNext={next}
+        onBack={open && index > 0 ? () => setIndex(index - 1) : undefined}
+        onSkip={last ? undefined : onSkip}
+      />
     </>
   );
 }
 
-/** The title bar steps change the user's setting. Leaving between them (Skip, closing the tab) puts it back. */
+/** Folding the title bar by hand is a saved setting. Whatever was tried here, it ends as the user had it. */
 function useBarAsItWas(settings: Settings) {
   const latest = useRef(settings);
   useEffect(() => { latest.current = settings; }, [settings]);
@@ -94,10 +122,9 @@ function useBarAsItWas(settings: Settings) {
 }
 
 /** A real link, but a plain click would leave the tour. Peeks take their own clicks before this. */
-function PracticeLink({ href, children, ref }: { href: string; children: ReactNode; ref?: React.Ref<HTMLAnchorElement> }) {
+function PracticeLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <a
-      ref={ref}
       href={href}
       draggable={false}
       onClick={(event) => event.preventDefault()}

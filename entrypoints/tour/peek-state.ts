@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
+import type { PeekPose, PeekRemote } from '../content/run';
 
-export type PeekMode = 'none' | 'sheet' | 'floating' | 'mini';
 export interface PeekState {
-  mode: PeekMode;
+  mode: 'none' | 'sheet' | 'floating' | 'mini';
   /** The title bar is the thin strip. */
   compact: boolean;
   /** Its menu is open. */
@@ -13,19 +13,28 @@ export interface PeekState {
 export type Rect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
 
 /** Back to front. */
-let dialogs: HTMLDialogElement[] = [];
+let peeks: { dialog: HTMLDialogElement; remote: PeekRemote }[] = [];
 let shown = 0;
 
 /** Called for each peek as it opens or comes to the front. */
-export function peekShown(dialog: HTMLDialogElement) {
-  dialogs = [...dialogs.filter((other) => other !== dialog), dialog];
+export function peekShown(dialog: HTMLDialogElement, remote: PeekRemote) {
+  peeks = [...peeks.filter((other) => other.dialog !== dialog), { dialog, remote }];
   shown++;
 }
 
+/** Opens a peek without a gesture. Set once the peek code runs. */
+export let openPeek: (url: string, from: DOMRect | null) => void = () => {};
+export const peekReady = (open: typeof openPeek) => { openPeek = open; };
+
 /** The front peek still open. A closed one has left the document. */
-export function currentPeek(): HTMLDialogElement | null {
-  while (dialogs.length > 0 && !dialogs.at(-1)!.isConnected) dialogs.pop();
-  return dialogs.at(-1) ?? null;
+function front() {
+  peeks = peeks.filter(({ dialog }) => dialog.isConnected);
+  return peeks.at(-1);
+}
+export const currentPeek = (): HTMLDialogElement | null => front()?.dialog ?? null;
+export const posePeek = (pose: PeekPose) => front()?.remote.pose(pose);
+export function closePeeks() {
+  for (const { remote } of peeks) void remote.close();
 }
 
 function read(): PeekState {

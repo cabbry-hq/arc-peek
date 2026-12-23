@@ -5,7 +5,7 @@ import { surfaceFor } from '@/utils/surfaces';
 import { PeekHistory } from './peek-history';
 import { FloatingTile, type TileLayout } from './floating-tile';
 import { MENU_ICONS, PeekMenu } from './peek-menu';
-import type { PeekHooks } from './run';
+import type { PeekHooks, PeekPose, PeekRemote } from './run';
 import { schemeBehindSheet } from './theme';
 
 const ICONS = {
@@ -84,7 +84,7 @@ interface PeekViewOptions {
   onRefused: (view: PeekView) => void;
 }
 
-export class PeekView {
+export class PeekView implements PeekRemote {
   readonly id = crypto.randomUUID();
   readonly url: string;
   /**
@@ -222,6 +222,7 @@ export class PeekView {
       onBar: (height, strip) => this.tile?.setBar(height, strip),
     });
     this.applySettings(this.settings);
+    this.menu.setCompact(this.settings.compactBar);
     this.tile = new FloatingTile(this.dialog, this.stage, (modal) => {
       this.options.onModal(this, modal);
       this.menu.dismiss();
@@ -245,7 +246,7 @@ export class PeekView {
 
     if (this.options.restore) this.tile.restore(this.options.restore);
     else this.dialog.showModal();
-    this.options.hooks.onShown?.(this.dialog);
+    this.options.hooks.onShown?.(this.dialog, this);
     const firstFocus = ui.shadow.activeElement;
     // The page starts loading once the sheet has landed, not during the
     // slide: a same-site page loads in this tab's own renderer, and its
@@ -284,12 +285,22 @@ export class PeekView {
   }
 
   applySettings(settings: Settings) {
+    const barChanged = settings.compactBar !== this.settings.compactBar;
     this.settings = settings;
     if (!this.ui) return; // still mounting; mount() applies this.settings
     this.dialog.dataset.backdrop = settings.backdrop;
     this.dialog.style.setProperty('--peek-w', String(settings.width));
     this.dialog.style.setProperty('--peek-h', String(settings.height));
-    this.menu.setCompact(settings.compactBar);
+    // Only its own change: another setting's must not undo a pose (see pose).
+    if (barChanged) this.menu.setCompact(settings.compactBar);
+  }
+
+  pose({ mode, compact, menu }: PeekPose) {
+    if (this.closing || !this.tile) return;
+    if (!menu) this.menu.dismiss();
+    if (mode) this.tile.to(mode);
+    if (compact !== undefined) this.menu.setCompact(compact, true);
+    if (menu) this.menu.present();
   }
 
   /** Escape in the peek: closes its menu if one is open, otherwise the peek. */
@@ -324,7 +335,7 @@ export class PeekView {
   bringToFront() {
     if (this.closing || !this.tile || this.tile.modal || !this.options.toFront(this)) return;
     this.tile.raise();
-    this.options.hooks.onShown?.(this.dialog);
+    this.options.hooks.onShown?.(this.dialog, this);
     this.save(true);
   }
 

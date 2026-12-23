@@ -1,121 +1,131 @@
-// The tour off its straight path, in Chromium: other settings, no network, left
-// half-way, two peeks at once. Each scenario has a browser of its own, four at a time.
+// The tour off its straight path, in Chromium: done by hand, with other settings, no
+// network, left half-way. Each scenario has a browser of its own, four at a time.
 import { check, launch, serviceWorker, SHOTS_DIR } from './launch.mjs';
+import { readTour, STEPS } from './tour-page.mjs';
 
 const [extDir, only] = process.argv.slice(2);
 const WIKI = 'https://en.wikipedia.org/**';
 
 const scenarios = {
+  // The features the tour talks about, used on the peek itself: it follows.
+  async 'by hand'(t) {
+    await t.open({});
+    await t.expect('Look inside a link');
+    const { target } = await t.settled();
+    await t.page.mouse.click(target.x, target.y);
+    await t.page.waitForTimeout(300);
+    t.check('a plain click stays on the tour', (await t.state()).title === 'Look inside a link');
+    await t.hold(target.x, target.y);
+    await t.expect('This is a peek');
+    await t.press('Next');
+    await t.expect('Browse in it like in a tab');
+    await t.on('.more');
+    await t.expect('Take the page with you', 'sheet menu');
+    await t.page.keyboard.press('Escape').catch(() => {});
+    await t.expect('Make it the size you like');
+    await t.on('.actions', { count: 2, dx: 110 });
+    await t.expect('Give the page more room', 'sheet strip');
+    await t.on('.dots');
+    await t.page.waitForTimeout(500);
+    t.check('one click on the strip opens the menu', (await t.state()).peek === 'sheet strip menu', (await t.state()).peek);
+    await t.press('Next', 2); // the first press closes the menu
+    await t.expect('Keep it open while you read', 'floating');
+    t.check('the title bar setting is changed for now', await t.compactBar());
+    await t.on('.handle-left', { count: 2 });
+    await t.expect('Set it aside for later', 'mini');
+    await t.on('.stage');
+    await t.page.waitForTimeout(600);
+    t.check('a click brings it back', (await t.state()).peek === 'floating');
+    await t.press('Next');
+    await t.expect('Open a few at once', 'mini');
+    const second = (await t.settled()).target;
+    await t.hold(second.x, second.y);
+    await t.page.waitForTimeout(800);
+    t.check('another peek opens', (await t.state()).peek === 'sheet strip', (await t.state()).peek);
+    t.check('and is lit', (await t.state()).target.y > 250);
+    await t.shot('second');
+    await t.press('Next');
+    await t.expect('Close it and carry on', 'floating');
+    t.check('the card is over both', (await t.settled()).clickable);
+    await t.shot('two');
+    await t.on('.actions [data-action="close"]');
+    await t.page.waitForTimeout(400);
+    t.check('one is left', (await t.state()).peek !== 'none');
+    await t.press('Finish');
+    await t.expect('That’s the tour', 'none');
+    await t.page.waitForTimeout(300);
+    t.check('the title bar setting is back', !(await t.compactBar()));
+  },
   async compact(t) {
     await t.open({ compactBar: true });
-    await t.does('Press and hold the link');
-    await t.does('Click the strip');
-    await t.does('Choose “Show title bar”');
-    await t.does('Double-click the title bar');
-    await t.does('Double-click the border');
-    await t.does('Click the thumbnail');
-    await t.expect('Close the peek');
-    t.check('says how to close a peek with a strip', /click the strip/.test((await t.state()).detail));
-    // The ring follows the peek once it has grown back from the thumbnail.
-    let boxes = 0;
-    for (let i = 0; i < 20 && boxes !== 1; i++) {
-      if (i) await new Promise((ok) => setTimeout(ok, 150));
-      boxes = (await t.state()).boxes.length;
-    }
-    t.check('and points at it', boxes === 1, String(boxes));
-    await t.shot('close');
-    await t.does('Close the peek'); // the strip: its menu opens
-    await t.does('Choose “Close peek”');
-    await t.expect('That’s the tour');
-    t.check('the bar ends as a strip, as it was', await t.compactBar());
+    await t.press('Open it for me');
+    await t.expect('This is a peek', 'sheet strip');
+    await t.walk(2);
+    t.check('the setting is as it was', await t.compactBar());
   },
   async offline(t) {
     await t.ctx.unroute(WIKI);
     await t.ctx.route(WIKI, (r) => r.abort('internetdisconnected'));
     await t.open({});
     const pages = t.ctx.pages().length;
-    await t.does('Press and hold the link');
+    await t.press('Open it for me');
+    await t.expect('This is a peek');
     await t.page.waitForTimeout(1500);
     await t.shot('message');
     t.check('opens no window', t.ctx.pages().length === pages);
-    await t.does('Double-click the title bar');
-    await t.does('Click the strip');
-    await t.expect('Choose “Show title bar”');
-    await t.page.keyboard.press('Escape').catch(() => {});
-    await t.does('Double-click the strip');
-    await t.does('Double-click the border');
-    await t.does('Click the thumbnail');
-    await t.does('Close the peek');
-    await t.expect('That’s the tour');
+    await t.walk(2);
   },
-  async skipped(t) {
+  async closed(t) {
     await t.open({});
-    await t.does('Press and hold the link');
-    await t.does('Double-click the title bar');
-    await t.expect('Click the strip');
-    t.check('the bar is a strip', await t.compactBar());
+    await t.press('Open it for me');
+    await t.expect('This is a peek');
+    for (const n of [2, 3, 4, 5, 6]) {
+      await t.press('Next');
+      await t.expect(...STEPS[n]);
+    }
     await t.page.keyboard.press('Escape').catch(() => {});
-    await t.expect('Press and hold the link');
-    await t.page.getByText('Skip the tour').click();
-    await t.expect('Arc Peek gestures');
-    await t.page.waitForTimeout(300);
-    t.check('skipping puts the title bar back', !(await t.compactBar()));
+    await t.expect('The peek is closed', 'none');
+    t.check('the card points at the link', (await t.settled()).lit && (await t.state()).clickable);
+    await t.shot('closed');
+    await t.press('Open it for me');
+    await t.expect('Keep it open while you read', 'floating');
+    await t.press('Skip');
+    await t.expect('Arc Peek gestures', 'none');
   },
   async 'tab closed'(t) {
     await t.open({});
-    await t.does('Press and hold the link');
-    await t.does('Double-click the title bar');
-    await t.expect('Click the strip');
+    await t.press('Open it for me');
+    await t.expect('This is a peek');
+    await t.on('.actions', { count: 2, dx: 110 });
+    await t.page.waitForTimeout(500);
     t.check('the bar is a strip', await t.compactBar());
     await t.page.close();
     await new Promise((r) => setTimeout(r, 500));
     t.check('closing the tab puts the title bar back', !(await t.compactBar()));
   },
   async 'no hold'(t) {
-    for (const [settings, title] of [
-      [{ holdToPeek: false }, 'Shift+click the link'],
-      [{ holdToPeek: false, clickModifier: 'alt' }, 'Alt+click the link'],
-      [{ holdToPeek: false, modifierClick: false }, 'Right-click the link'],
+    for (const [settings, how] of [
+      [{ holdToPeek: false }, 'Shift'],
+      [{ holdToPeek: false, clickModifier: 'alt' }, 'Alt'],
+      [{ holdToPeek: false, modifierClick: false }, 'Right'],
     ]) {
       await t.open(settings);
-      await t.does(title);
-      await t.expect('Double-click the title bar');
+      await t.expect('Look inside a link');
+      const { detail, target } = await t.settled();
+      t.check(`says ${how}`, detail.includes(`${how}${how === 'Right' ? '-' : '+'}click this link`), detail);
+      if (how === 'Right') {
+        // The browser's own menu is out of reach: what choosing the item sends.
+        await t.sw.evaluate(async () => {
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          chrome.contextMenus.onClicked.dispatch({ menuItemId: 'peek-link', linkUrl: 'https://en.wikipedia.org/wiki/Solar_wind', frameId: 0 }, tab);
+        });
+      } else {
+        await t.page.keyboard.down(how);
+        await t.page.mouse.click(target.x, target.y);
+        await t.page.keyboard.up(how);
+      }
+      await t.expect('This is a peek');
     }
-  },
-  async 'two peeks'(t) {
-    await t.open({});
-    await t.does('Press and hold the link');
-    await t.does('Double-click the title bar');
-    // Twice instead of once: the bar is back before the menu was seen, so the strip comes again.
-    await t.expect('Click the strip');
-    const strip = (await t.settled()).boxes[0];
-    await t.page.mouse.dblclick(strip.x, strip.y);
-    await t.does('Double-click the title bar');
-    await t.does('Click the strip');
-    await t.does('Choose “Show title bar”');
-    await t.does('Double-click the border');
-    await t.does('Click the thumbnail');
-    await t.expect('Close the peek');
-    const first = (await t.settled()).boxes[0];
-    const link = await t.page.locator('article a').nth(1).boundingBox();
-    await t.hold(link.x + 8, link.y + 8);
-    // Float the second one: two buttons left of the close button.
-    const close = (await t.settled()).boxes[0];
-    await t.page.mouse.click(close.x - 60, close.y);
-    const second = (await t.settled()).boxes[0];
-    t.check('points at the peek in front', Math.abs(second.x - first.x) + Math.abs(second.y - first.y) > 20, first, second);
-    // The first one's title bar shows above the second.
-    await t.page.mouse.click(first.x - 130, first.y - 8);
-    const raised = (await t.settled()).boxes[0];
-    t.check('and at the first once that is in front', Math.abs(raised.x - first.x) + Math.abs(raised.y - first.y) < 3, first, raised);
-    t.check('the card stays over both', await t.coachOnTop());
-    await t.shot('raised');
-    // Shrunk again instead of closed: the way back comes first.
-    await t.page.mouse.click(raised.x - 60, raised.y);
-    await t.does('Click the thumbnail');
-    await t.does('Close the peek');
-    await t.does('Close the peek');
-    await t.expect('That’s the tour');
   },
 };
 
@@ -132,20 +142,40 @@ async function run(name, scenario) {
       await t.page.setViewportSize({ width: 1024, height: 640 });
       await t.page.goto(new URL('/tour.html', t.sw.url()).href);
     },
-    state: () => t.page.evaluate(() => ({
-      title: (document.querySelector('.spotlight [role=status] p') ?? document.querySelector('h1'))?.textContent,
-      detail: document.querySelector('.spotlight [role=status] p:last-child')?.textContent,
-      boxes: [...document.querySelectorAll('.spotlight:not([data-lost]) .target')].map((el) => {
-        const r = el.getBoundingClientRect();
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-      }),
-    })),
+    state: () => t.page.evaluate(readTour),
     /** Once the peek has landed. */
     settled: async () => (await t.page.waitForTimeout(800), t.state()),
-    async expect(title) {
+    async expect(title, peek) {
       let now;
-      for (let i = 0; i < 40 && (now = (await t.state()).title) !== title; i++) await t.page.waitForTimeout(100);
-      if (!t.check(title, now === title, now === title ? '' : now)) throw new Error('off the path');
+      const there = () => now.title === title && (!peek || now.peek === peek);
+      for (let i = 0; i < 40; i++) {
+        now = await t.state();
+        if (there()) break;
+        await t.page.waitForTimeout(100);
+      }
+      if (!t.check(title, there(), there() ? '' : `${now.title} (${now.peek})`)) throw new Error('off the path');
+    },
+    async press(name, times = 1) {
+      for (let i = 0; i < times; i++) {
+        const { x, y } = (await t.settled()).buttons[name];
+        await t.page.mouse.click(x, y);
+      }
+    },
+    /** From step `from` to the end with Next, each with the peek as it should be. */
+    async walk(from) {
+      for (const each of STEPS.slice(from)) {
+        await t.press('Next');
+        await t.expect(...each);
+        const { card, view, clickable } = await t.settled();
+        t.check('  its card fits', clickable && card.left >= 0 && card.top >= 0 && card.right <= view.width && card.bottom <= view.height);
+      }
+      await t.press('Finish');
+      await t.expect('That’s the tour', 'none');
+    },
+    async on(part, { count = 1, dx } = {}) {
+      const box = (await t.settled()).bar[part];
+      await t.page.mouse.click(dx ? box.left + dx : box.x, box.y, { clickCount: 1 });
+      if (count === 2) await t.page.mouse.click(dx ? box.left + dx : box.x, box.y, { clickCount: 2 });
     },
     async hold(x, y) {
       await t.page.mouse.move(x, y);
@@ -153,41 +183,7 @@ async function run(name, scenario) {
       await t.page.waitForTimeout(700);
       await t.page.mouse.up();
     },
-    /** Waits for the step, then makes its gesture where the tour points. */
-    async does(title) {
-      await t.expect(title);
-      const { x, y } = (await t.settled()).boxes[0];
-      const { mouse, keyboard } = t.page;
-      if (title.startsWith('Press')) return t.hold(x, y);
-      if (title.startsWith('Double')) return mouse.dblclick(x, y);
-      const key = /^(Shift|Alt)\+/.exec(title)?.[1];
-      if (key) {
-        await keyboard.down(key);
-        await mouse.click(x, y);
-        return keyboard.up(key);
-      }
-      // The browser's own menu is out of reach: what choosing the item sends.
-      if (title.startsWith('Right')) {
-        return t.sw.evaluate(async () => {
-          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-          chrome.contextMenus.onClicked.dispatch({ menuItemId: 'peek-link', linkUrl: 'https://en.wikipedia.org/wiki/Solar_wind', frameId: 0 }, tab);
-        });
-      }
-      return mouse.click(x, y);
-    },
     compactBar: () => t.sw.evaluate(async () => (await chrome.storage.sync.get('settings')).settings?.compactBar ?? false),
-    /**
-     * The card's top edge, which the tiles reach. The spotlight lets clicks
-     * through, so hit testing sees it only while it doesn't.
-     */
-    coachOnTop: () => t.page.evaluate(() => {
-      const card = document.querySelector('.card');
-      const r = card.getBoundingClientRect();
-      card.style.pointerEvents = 'auto';
-      const points = [r.left + 20, r.left + r.width / 2, r.right - 20].map((x) => card.contains(document.elementFromPoint(x, r.top + 2)));
-      card.style.pointerEvents = '';
-      return points.every(Boolean);
-    }),
     shot: (label) => t.page.screenshot({ path: `${SHOTS_DIR}/tour-path-${name.replaceAll(' ', '-')}-${label}.png` }),
   };
   try {
