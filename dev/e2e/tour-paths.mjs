@@ -9,7 +9,8 @@ const scenarios = {
   async compact(t) {
     await t.open({ compactBar: true });
     await t.does('Press and hold the link');
-    await t.does('Double-click the strip');
+    await t.does('Click the strip');
+    await t.does('Choose “Show title bar”');
     await t.does('Double-click the title bar');
     await t.does('Double-click the border');
     await t.does('Click the thumbnail');
@@ -23,7 +24,8 @@ const scenarios = {
     }
     t.check('and points at it', boxes === 1, String(boxes));
     await t.shot('close');
-    await t.page.keyboard.press('Escape').catch(() => {});
+    await t.does('Close the peek'); // the strip: its menu opens
+    await t.does('Choose “Close peek”');
     await t.expect('That’s the tour');
     t.check('the bar ends as a strip, as it was', await t.compactBar());
   },
@@ -37,6 +39,9 @@ const scenarios = {
     await t.shot('message');
     t.check('opens no window', t.ctx.pages().length === pages);
     await t.does('Double-click the title bar');
+    await t.does('Click the strip');
+    await t.expect('Choose “Show title bar”');
+    await t.page.keyboard.press('Escape').catch(() => {});
     await t.does('Double-click the strip');
     await t.does('Double-click the border');
     await t.does('Click the thumbnail');
@@ -47,7 +52,7 @@ const scenarios = {
     await t.open({});
     await t.does('Press and hold the link');
     await t.does('Double-click the title bar');
-    await t.expect('Double-click the strip');
+    await t.expect('Click the strip');
     t.check('the bar is a strip', await t.compactBar());
     await t.page.keyboard.press('Escape').catch(() => {});
     await t.expect('Press and hold the link');
@@ -60,7 +65,7 @@ const scenarios = {
     await t.open({});
     await t.does('Press and hold the link');
     await t.does('Double-click the title bar');
-    await t.expect('Double-click the strip');
+    await t.expect('Click the strip');
     t.check('the bar is a strip', await t.compactBar());
     await t.page.close();
     await new Promise((r) => setTimeout(r, 500));
@@ -81,7 +86,13 @@ const scenarios = {
     await t.open({});
     await t.does('Press and hold the link');
     await t.does('Double-click the title bar');
-    await t.does('Double-click the strip');
+    // Twice instead of once: the bar is back before the menu was seen, so the strip comes again.
+    await t.expect('Click the strip');
+    const strip = (await t.settled()).boxes[0];
+    await t.page.mouse.dblclick(strip.x, strip.y);
+    await t.does('Double-click the title bar');
+    await t.does('Click the strip');
+    await t.does('Choose “Show title bar”');
     await t.does('Double-click the border');
     await t.does('Click the thumbnail');
     await t.expect('Close the peek');
@@ -97,7 +108,7 @@ const scenarios = {
     await t.page.mouse.click(first.x - 130, first.y - 8);
     const raised = (await t.settled()).boxes[0];
     t.check('and at the first once that is in front', Math.abs(raised.x - first.x) + Math.abs(raised.y - first.y) < 3, first, raised);
-    t.check('the coach stays over both', await t.coachOnTop());
+    t.check('the card stays over both', await t.coachOnTop());
     await t.shot('raised');
     // Shrunk again instead of closed: the way back comes first.
     await t.page.mouse.click(raised.x - 60, raised.y);
@@ -122,9 +133,9 @@ async function run(name, scenario) {
       await t.page.goto(new URL('/tour.html', t.sw.url()).href);
     },
     state: () => t.page.evaluate(() => ({
-      title: (document.querySelector('.coach [role=status] p') ?? document.querySelector('h1'))?.textContent,
-      detail: document.querySelector('.coach [role=status] p:last-child')?.textContent,
-      boxes: [...document.querySelectorAll('.target')].map((el) => {
+      title: (document.querySelector('.spotlight [role=status] p') ?? document.querySelector('h1'))?.textContent,
+      detail: document.querySelector('.spotlight [role=status] p:last-child')?.textContent,
+      boxes: [...document.querySelectorAll('.spotlight:not([data-lost]) .target')].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
       }),
@@ -166,11 +177,11 @@ async function run(name, scenario) {
     },
     compactBar: () => t.sw.evaluate(async () => (await chrome.storage.sync.get('settings')).settings?.compactBar ?? false),
     /**
-     * The card's top edge, which the tiles reach. The coach lets clicks
+     * The card's top edge, which the tiles reach. The spotlight lets clicks
      * through, so hit testing sees it only while it doesn't.
      */
     coachOnTop: () => t.page.evaluate(() => {
-      const card = document.querySelector('.step');
+      const card = document.querySelector('.card');
       const r = card.getBoundingClientRect();
       card.style.pointerEvents = 'auto';
       const points = [r.left + 20, r.left + r.width / 2, r.right - 20].map((x) => card.contains(document.elementFromPoint(x, r.top + 2)));

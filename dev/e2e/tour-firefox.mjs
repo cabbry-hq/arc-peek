@@ -10,7 +10,7 @@ try {
   check('a temporary add-on opens no tour', (await ff.tree()).length === 1);
   await ff.openExtensionPage('/tour.html');
   await ff.classic('POST', '/window/rect', { width: 1440, height: 1000 });
-  const title = () => ff.run(async () => document.querySelector('.coach [role=status] p')?.textContent ?? document.querySelector('h1').textContent);
+  const title = () => ff.run(async () => document.querySelector('.spotlight [role=status] p')?.textContent ?? document.querySelector('h1').textContent);
   const target = () => ff.run(async () => {
     const r = document.querySelector('.target').getBoundingClientRect();
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
@@ -31,8 +31,10 @@ try {
   await act(800);
   await expect('the peek opened', 'Double-click the title bar');
   await act(0, 0);
-  await expect('the bar is a strip', 'Double-click the strip');
-  await act(0, 0);
+  await expect('the bar is a strip', 'Click the strip');
+  await act(0);
+  await expect('its menu opened', 'Choose “Show title bar”');
+  await act(0);
   await expect('the bar is back', 'Double-click the border');
   await act(0, 0);
   await expect('a thumbnail', 'Click the thumbnail');

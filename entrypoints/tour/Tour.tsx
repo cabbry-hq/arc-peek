@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
-import { cn } from '@/lib/utils';
 import { getSettings, updateSettings, watchSettings, type Settings } from '@/utils/settings';
-import { useFrame, usePeekState, type Rect } from './peek-state';
-import { openStep, stepOrder, STEPS } from './steps';
+import { usePeekState } from './peek-state';
+import { Spotlight } from './Spotlight';
+import { DONE, openStep, stepFor, stepNow, stepOrder } from './steps';
 
 type View = 'steps' | 'done' | 'skipped';
 
@@ -20,19 +20,12 @@ export default function Tour() {
   if (!settings) return null;
   return (
     <main className="mx-auto flex min-h-screen max-w-[680px] flex-col px-6 pt-8 pb-56">
-      <header className="flex h-9 items-center justify-between">
-        <span className="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.01em]">
-          <img src="/icon/48.png" alt="" className="size-6" />
-          Arc Peek
-        </span>
-        {view === 'steps' && (
-          <Button variant="ghost" onClick={() => setView('skipped')}>
-            Skip the tour
-          </Button>
-        )}
+      <header className="flex h-9 items-center gap-2.5 text-[15px] font-semibold tracking-[-0.01em]">
+        <img src="/icon/48.png" alt="" className="size-6" />
+        Arc Peek
       </header>
       {view === 'steps' ? (
-        <Steps settings={settings} onDone={() => setView('done')} />
+        <Steps settings={settings} onDone={() => setView('done')} onSkip={() => setView('skipped')} />
       ) : (
         <Summary settings={settings} title={view === 'done' ? 'That’s the tour' : 'Arc Peek gestures'} onRestart={() => setView('steps')} />
       )}
@@ -40,7 +33,7 @@ export default function Tour() {
   );
 }
 
-function Steps({ settings, onDone }: { settings: Settings; onDone: () => void }) {
+function Steps({ settings, onDone, onSkip }: { settings: Settings; onDone: () => void; onSkip: () => void }) {
   const peek = usePeekState();
   const link = useRef<HTMLAnchorElement>(null);
   // Fixed when the tour starts: the steps themselves change the setting.
@@ -50,20 +43,13 @@ function Steps({ settings, onDone }: { settings: Settings; onDone: () => void })
   useBarAsItWas(settings);
 
   useEffect(() => {
-    const done = id === 'open' ? peek.mode !== 'none' : STEPS[id].done(peek);
-    if (!done) return;
+    if (!DONE[id](peek)) return;
     if (index === order.length - 1) onDone();
     else setIndex(index + 1);
   }, [peek, id, index, order, onDone]);
 
-  // The user may close the peek, bring it back early or shrink it again: ask for what's missing first.
-  const showing = peek.mode === 'none' && id !== 'close' ? 'open'
-    : id === 'restore' && peek.mode !== 'mini' ? 'thumbnail'
-    : id !== 'restore' && peek.mode === 'mini' ? 'restore'
-    : id;
-  const step = showing === 'open' ? openStep(settings, index > 0) : STEPS[showing];
-  const detail = (peek.compact && step.compactDetail) || step.detail;
-  const targets = showing === 'open' ? () => (link.current ? [grow(link.current.getBoundingClientRect(), 4)] : []) : STEPS[showing].targets;
+  const showing = stepNow(id, peek);
+  const step = showing === 'open' ? openStep(settings, index > 0, () => link.current) : stepFor(showing, peek);
 
   return (
     <>
@@ -85,7 +71,7 @@ function Steps({ settings, onDone }: { settings: Settings; onDone: () => void })
           <PracticeLink href="https://en.wikipedia.org/wiki/Aurora">aurora australis</PracticeLink>.
         </p>
       </article>
-      <Coach key={`${showing}-${peek.mode}-${peek.shown}`} title={step.title} detail={detail} index={index} total={order.length} targets={targets} />
+      <Spotlight step={step} peek={peek} index={index} total={order.length} onSkip={onSkip} />
     </>
   );
 }
@@ -122,42 +108,6 @@ function PracticeLink({ href, children, ref }: { href: string; children: ReactNo
   );
 }
 
-/** Mounted anew for each step and each change of the peek, which puts it back on top of the top layer. */
-function Coach({ title, detail, index, total, targets }: {
-  title: string; detail: string; index: number; total: number; targets: () => Rect[];
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const [boxes, setBoxes] = useState<Rect[]>([]);
-  useLayoutEffect(() => root.current?.showPopover(), []);
-  useFrame(() => {
-    const next = targets();
-    const same = next.length === boxes.length && next.every((rect, i) =>
-      (['left', 'top', 'width', 'height'] as const).every((side) => Math.abs(rect[side] - boxes[i]![side]) < 0.5));
-    if (!same) setBoxes(next);
-  });
-
-  return (
-    <div ref={root} popover="manual" className="coach">
-      {boxes.map(({ left, top, width, height }, i) => (
-        <div key={i} className="target" style={{ left, top, width, height }} />
-      ))}
-      <div className="absolute inset-x-4 bottom-14 flex justify-center">
-        <div className="step w-full max-w-[400px] rounded-2xl border border-border bg-popover px-5 py-4 text-popover-foreground shadow-[0_12px_40px_rgb(0_0_0/0.22)]">
-          <div role="status" className="flex flex-col gap-1">
-            <p className="text-[16px] font-semibold tracking-[-0.01em]">{title}</p>
-            <p className="text-[14px] leading-[1.5] text-muted-foreground">{detail}</p>
-          </div>
-          <div role="img" aria-label={`Step ${index + 1} of ${total}`} className="flex gap-1.5 pt-3.5">
-            {Array.from({ length: total }, (_, i) => (
-              <span key={i} className={cn('h-1 flex-1 rounded-full', i <= index ? 'bg-primary' : 'bg-foreground/12')} />
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Summary({ settings, title, onRestart }: { settings: Settings; title: string; onRestart: () => void }) {
   const [shortcut, setShortcut] = useState('');
   useEffect(() => {
@@ -179,6 +129,7 @@ function Summary({ settings, title, onRestart }: { settings: Settings; title: st
       title: 'In a peek',
       rows: [
         ['Double-click the title bar', 'Shrink it to a strip, or bring it back'],
+        ['Click the strip', 'Open its menu'],
         ['Double-click a border', 'Shrink the peek to a thumbnail'],
         ['Drag a border', 'Resize the peek'],
         [<Kbd>Esc</Kbd>, 'Close it'],
@@ -221,8 +172,4 @@ function Summary({ settings, title, onRestart }: { settings: Settings; title: st
       </div>
     </div>
   );
-}
-
-function grow({ left, top, width, height }: DOMRect, by: number): Rect {
-  return { left: left - by, top: top - by, width: width + by * 2, height: height + by * 2 };
 }

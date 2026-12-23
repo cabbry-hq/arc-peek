@@ -5,7 +5,9 @@ export interface PeekState {
   mode: PeekMode;
   /** The title bar is the thin strip. */
   compact: boolean;
-  /** Goes up each time a peek comes on top, which puts it over the coach. */
+  /** Its menu is open. */
+  menu: boolean;
+  /** Goes up each time a peek comes on top, which puts it over the spotlight. */
   shown: number;
 }
 export type Rect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
@@ -28,10 +30,11 @@ export function currentPeek(): HTMLDialogElement | null {
 
 function read(): PeekState {
   const dialog = currentPeek();
-  if (!dialog) return { mode: 'none', compact: false, shown };
+  if (!dialog) return { mode: 'none', compact: false, menu: false, shown };
   return {
     mode: (dialog.dataset.tile as 'floating' | 'mini' | undefined) ?? 'sheet',
     compact: dialog.hasAttribute('data-compact'),
+    menu: !!dialog.querySelector('.menu:not([hidden])'),
     shown,
   };
 }
@@ -51,7 +54,7 @@ export function usePeekState(): PeekState {
   const [state, setState] = useState(read);
   useFrame(() => {
     const next = read();
-    if (next.mode !== state.mode || next.compact !== state.compact || next.shown !== state.shown) setState(next);
+    if (next.mode !== state.mode || next.compact !== state.compact || next.menu !== state.menu || next.shown !== state.shown) setState(next);
   });
   return state;
 }
